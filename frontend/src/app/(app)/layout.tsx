@@ -3,34 +3,62 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const NAV_LINKS = [
-  { href: "/chat", label: "Chat" },
-  { href: "/documents", label: "Documents" },
-  { href: "/settings", label: "Settings" },
-];
-
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   return (
     <div className="flex flex-col h-full">
-      <nav className="flex items-center gap-1 px-4 py-3 border-b border-zinc-800 bg-zinc-950 shrink-0">
-        <span className="text-white font-semibold mr-4">Garvis</span>
-        {NAV_LINKS.map(({ href, label }) => (
-          <Link
-            key={href}
-            href={href}
-            className={`px-3 py-1.5 rounded-md text-sm transition-colors ${
-              pathname === href
-                ? "bg-zinc-800 text-white"
-                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
-            }`}
-          >
-            {label}
-          </Link>
-        ))}
+      <nav className="flex items-center justify-end gap-3 px-4 py-3 border-b border-zinc-900 bg-zinc-950 shrink-0">
+        <NavLink href="/chat" label="Chat" active={pathname === "/chat"}>
+          <HomeIcon />
+        </NavLink>
+        <NavLink href="/documents" label="Documents" active={pathname === "/documents"}>
+          <DocumentsIcon />
+        </NavLink>
+        <NavLink href="/settings" label="Settings" active={pathname === "/settings"}>
+          <SettingsIcon />
+        </NavLink>
       </nav>
       <div className="flex-1 min-h-0">{children}</div>
     </div>
+  );
+}
+
+function NavLink({ href, label, active, children }: { href: string; label: string; active: boolean; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      className={`transition-colors ${active ? "text-white" : "text-zinc-600 hover:text-zinc-400"}`}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function HomeIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <path d="M3 8.5L10 2.5L17 8.5V17C17 17.552 16.552 18 16 18H13V13H7V18H4C3.448 18 3 17.552 3 17V8.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function DocumentsIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <path d="M5 3H12.5L16 6.5V17C16 17.552 15.552 18 15 18H5C4.448 18 4 17.552 4 17V4C4 3.448 4.448 3 5 3Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M12 3V7H16" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M7 11H13M7 14H11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SettingsIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <circle cx="10" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M10 2.5V4M10 16V17.5M17.5 10H16M4 10H2.5M15.303 4.697L14.243 5.757M5.757 14.243L4.697 15.303M15.303 15.303L14.243 14.243M5.757 5.757L4.697 4.697" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
   );
 }
