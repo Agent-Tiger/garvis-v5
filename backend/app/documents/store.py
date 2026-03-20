@@ -1,0 +1,108 @@
+import asyncio
+import logging
+import uuid
+
+logger = logging.getLogger(__name__)
+
+_COLLECTION_NAME = "garvis_documents"
+_VECTOR_SIZE = 1536
+
+
+async def store_document(
+    user_id: str,
+    doc_id: str,
+    filename: str,
+    chunks: list[str],
+    embeddings: list[list[float]],
+    qdrant_url: str,
+    qdrant_key: str | None,
+) -> None:
+    """Store document chunks with their embeddings in Qdrant.
+
+    Creates the 'garvis_documents' collection if it doesn't exist.
+    Upserts all chunks as vector points with metadata payload.
+
+    Args:
+        user_id: Owner of the document.
+        doc_id: Unique document identifier.
+        filename: Original filename.
+        chunks: List of text chunk strings.
+        embeddings: Corresponding embedding vectors (must match len(chunks)).
+        qdrant_url: Qdrant instance URL.
+        qdrant_key: Optional Qdrant API key.
+    """
+    if not qdrant_url:
+        logger.warning("store_document: QDRANT_URL is not configured, skipping store")
+        return
+
+    if len(chunks) != len(embeddings):
+        raise ValueError(
+            f"store_document: chunks ({len(chunks)}) and embeddings ({len(embeddings)}) "
+            "must have the same length."
+        )
+
+    if not chunks:
+        logger.info("store_document: no chunks to store for doc_id=%s", doc_id)
+        return
+
+    def _sync_store() -> None:
+        from qdrant_client import QdrantClient
+        from qdrant_client.models import (
+            Distance,
+            VectorParams,
+            PointStruct,
+        )
+
+        client = QdrantClient(url=qdrant_url, api_key=qdrant_key or "")
+
+        # Create collection if it doesn't exist
+        existing_collections = {c.name for c in client.get_collections().collections}
+        if _COLLECTION_NAME not in existing_collections:
+            client.create_collection(
+                collection_name=_COLLECTION_NAME,
+                vectors_config=VectorParams(
+                    size=_VECTOR_SIZE,
+                    distance=Distance.COSINE,
+                ),
+            )
+            logger.info("store_document: created collection '%s'", _COLLECTION_NAME)
+
+        # Build points
+        points: list[PointStruct] = []
+        for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
+            point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc_id}:{idx}"))
+            points.append(
+                PointStruct(
+                    id=point_id,
+                    vector=embedding,
+                    payload={
+                        "user_id": user_id,
+                        "doc_id": doc_id,
+                        "filename": filename,
+                        "text": chunk,
+                        "chunk_index": idx,
+                    },
+                )
+            )
+
+        # Upsert in batches of 100
+        batch_size = 100
+        for start in range(0, len(points), batch_size):
+            batch = points[start : start + batch_size]
+            client.upsert(collection_name=_COLLECTION_NAME, points=batch)
+
+        logger.info(
+            "store_document: upserted %d chunks for doc_id=%s user_id=%s",
+            len(chunks),
+            doc_id,
+            user_id,
+        )
+
+    try:
+        await asyncio.to_thread(_sync_store)
+    except ImportError:
+        logger.error("store_document: qdrant-client is not installed")
+        raise
+    except Exception as exc:
+        logger.error("store_document: failed to store doc_id=%s — %s", doc_id, exc)
+        raise

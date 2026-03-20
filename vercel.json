@@ -1,0 +1,10 @@
+{
+  "framework": "nextjs",
+  "rootDirectory": "frontend",
+  "rewrites": [
+    {
+      "source": "/api/upload/:path*",
+      "destination": "https://your-railway-app.railway.app/api/documents/:path*"
+    }
+  ]
+}

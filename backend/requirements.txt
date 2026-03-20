@@ -1,0 +1,28 @@
+# Core — Phase 1 (all that's needed to run)
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+pydantic-settings
+httpx
+google-genai
+
+# Phase 2 — web search (optional, not wired in yet)
+tavily-python
+exa-py
+
+# Phase 3 — document RAG (optional)
+unstructured[pdf]
+qdrant-client
+openai
+
+# Phase 4 — memory & auth (optional)
+supabase
+redis
+upstash-redis
+
+# Phase 5 — financial data (optional)
+polygon-api-client
+
+# Phase 6 — billing (optional)
+stripe
