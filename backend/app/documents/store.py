@@ -51,6 +51,7 @@ async def store_document(
             Distance,
             VectorParams,
             PointStruct,
+            PayloadSchemaType,
         )
 
         client = QdrantClient(url=qdrant_url, api_key=qdrant_key or "")
@@ -65,7 +66,12 @@ async def store_document(
                     distance=Distance.COSINE,
                 ),
             )
-            logger.info("store_document: created collection '%s'", _COLLECTION_NAME)
+            client.create_payload_index(
+                collection_name=_COLLECTION_NAME,
+                field_name="user_id",
+                field_schema=PayloadSchemaType.KEYWORD,
+            )
+            logger.info("store_document: created collection '%s' with user_id index", _COLLECTION_NAME)
 
         # Build points
         points: list[PointStruct] = []

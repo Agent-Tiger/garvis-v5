@@ -71,12 +71,14 @@ async def document_qa(
                     )
                 ]
             )
-            return client.search(
+            result = client.query_points(
                 collection_name=_COLLECTION_NAME,
-                query_vector=embedding,
+                query=embedding,
                 limit=5,
                 query_filter=query_filter,
+                with_payload=True,
             )
+            return result.points
 
         hits = await asyncio.to_thread(_sync_search)
 
