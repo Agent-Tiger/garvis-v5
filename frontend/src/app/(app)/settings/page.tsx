@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
 const PRO_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID ?? "";
 
 export default function SettingsPage() {
+  const { user } = useAuth();
   const [upgrading, setUpgrading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +45,10 @@ export default function SettingsPage() {
           <h2 className="text-sm font-medium text-zinc-400 uppercase tracking-wider mb-4">
             Account
           </h2>
-          <p className="text-zinc-500 text-sm">Sign-in via Supabase Auth coming soon.</p>
+          <p className="text-sm text-zinc-400">{user?.email ?? "Guest (not signed in)"}</p>
+          <p className="text-xs text-zinc-600 mt-1">
+            {user ? "Signed in via Supabase" : <a href="/login" className="underline hover:text-zinc-400">Sign in</a>}
+          </p>
         </div>
 
         <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-6">

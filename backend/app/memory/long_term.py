@@ -87,7 +87,7 @@ class LongTermMemory:
                 "user_id": self.user_id,
                 "content": text,
                 "embedding": embedding,
-                **(metadata or {}),
+                "metadata": metadata or {},
             }
             await client.table("user_memories").upsert(row).execute()
             logger.info(

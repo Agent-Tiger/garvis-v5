@@ -101,32 +101,55 @@ export function useVoiceSession() {
       form.append("session_id", sessionIdRef.current);
 
       try {
-        const res  = await fetch(`${BACKEND_URL}/api/voice`, { method: "POST", body: form });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const res = await fetch(`${BACKEND_URL}/api/voice/stream`, {
+          method: "POST",
+          body: form,
+        });
 
-        if (data.ignored) {
-          setPipelineState("idle");
-          return;
-        }
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
-        // Update citations from web search / financial / document QA
-        setCitations(Array.isArray(data.citations) ? data.citations : []);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
 
-        if (data.transcript) {
-          addEntry("user", data.transcript);
-          historyRef.current.push({ role: "user", parts: [{ text: data.transcript }] });
-        }
-        if (data.response) {
-          addEntry("assistant", data.response);
-          historyRef.current.push({ role: "model", parts: [{ text: data.response }] });
-        }
-        if (data.audio) {
-          setPipelineState("speaking");
-          await playAudio(data.audio);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            try {
+              const event = JSON.parse(line.slice(6));
+
+              if (event.type === "ignored") {
+                setPipelineState("idle");
+              } else if (event.type === "transcript") {
+                addEntry("user", event.text);
+                historyRef.current.push({ role: "user", parts: [{ text: event.text }] });
+                // Still thinking while LLM processes
+              } else if (event.type === "response") {
+                if (event.text) {
+                  addEntry("assistant", event.text);
+                  historyRef.current.push({ role: "model", parts: [{ text: event.text }] });
+                }
+                setCitations(Array.isArray(event.citations) ? event.citations : []);
+              } else if (event.type === "audio") {
+                setPipelineState("speaking");
+                await playAudio(event.data);
+              } else if (event.type === "done") {
+                setPipelineState("idle");
+              }
+            } catch {
+              // skip malformed line
+            }
+          }
         }
       } catch (err) {
-        console.error("[Garvis] voice error:", err);
+        console.error("[Garvis] voice stream error:", err);
       }
 
       setPipelineState("idle");

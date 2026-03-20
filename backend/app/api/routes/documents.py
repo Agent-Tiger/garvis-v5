@@ -9,6 +9,7 @@ from app.documents.chunker import chunk_text
 from app.documents.embedder import embed_text
 from app.documents.parser import parse_document
 from app.documents.store import store_document
+from app.services.usage import check_doc_limit, increment_doc_count
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,6 +31,11 @@ async def upload_document(
     Returns:
         {"doc_id": str, "chunks": int, "filename": str}
     """
+    # Guard: check document quota before doing any work
+    allowed, reason = await check_doc_limit(x_user_id, settings.SUPABASE_URL, settings.SUPABASE_KEY)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
+
     # Guard: require both keys before doing any work
     if not settings.OPENAI_API_KEY:
         raise HTTPException(
@@ -112,5 +118,7 @@ async def upload_document(
             status_code=502,
             detail=f"Vector store error: {exc}",
         )
+
+    asyncio.create_task(increment_doc_count(x_user_id, settings.SUPABASE_URL, settings.SUPABASE_KEY))
 
     return {"doc_id": doc_id, "chunks": len(chunks), "filename": filename}

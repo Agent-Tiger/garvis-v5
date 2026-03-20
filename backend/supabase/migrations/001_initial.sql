@@ -15,11 +15,30 @@ CREATE TABLE IF NOT EXISTS user_memories (
 CREATE INDEX IF NOT EXISTS user_memories_user_id_idx
     ON user_memories (user_id);
 
--- IVFFlat index for approximate nearest-neighbour search (cosine)
--- Rebuild with REINDEX after inserting > 10k rows
-CREATE INDEX IF NOT EXISTS user_memories_embedding_idx
-    ON user_memories USING ivfflat (embedding vector_cosine_ops)
-    WITH (lists = 100);
+-- IVFFlat index for approximate nearest-neighbour search (cosine).
+-- Rebuild with REINDEX after inserting > 10k rows.
+-- IVFFlat requires at least `lists` rows to build meaningful centroids.
+-- On a fresh (empty) deployment we skip creation and let it be created lazily
+-- once data exists; the index name is reserved so re-running this migration
+-- after rows are inserted is safe via the DO block below.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relname = 'user_memories_embedding_idx'
+          AND n.nspname = 'public'
+    ) THEN
+        IF (SELECT COUNT(*) FROM user_memories) >= 100 THEN
+            EXECUTE '
+                CREATE INDEX user_memories_embedding_idx
+                ON user_memories USING ivfflat (embedding vector_cosine_ops)
+                WITH (lists = 100)
+            ';
+        END IF;
+    END IF;
+END
+$$;
 
 -- ── Semantic memory search RPC ──────────────────────────────────────────────
 -- Called by LongTermMemory.recall() via supabase.rpc("match_user_memories", ...)

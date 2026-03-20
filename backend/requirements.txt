@@ -20,6 +20,7 @@ openai
 supabase
 redis
 upstash-redis
+psycopg2-binary
 
 # Phase 5 — financial data (optional)
 polygon-api-client
