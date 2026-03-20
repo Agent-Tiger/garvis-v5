@@ -8,6 +8,17 @@ type UploadState = "idle" | "uploading" | "processing" | "done" | "error";
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
 
+function getUserId(): string {
+  if (typeof window === "undefined") return "anonymous";
+  const key = "garvis_user_id";
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
 const ACCEPTED_TYPES = [
   "application/pdf",
   "text/plain",
@@ -38,6 +49,7 @@ export function DocumentUpload() {
 
       const response = await fetch(`${BACKEND_URL}/api/documents/upload`, {
         method: "POST",
+        headers: { "x-user-id": getUserId() },
         body: formData,
       });
 
