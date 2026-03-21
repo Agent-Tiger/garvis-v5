@@ -1,125 +1,159 @@
 # Garvis — Architecture
 
+## Overview
+
+Voice-first AI learning companion. User speaks → Garvis responds with voice. HTTP POST + SSE streaming (not WebSocket — Windows incompatibility).
+
+**Stack:** Deepgram (STT) → Gemini 2.5 Flash (LLM) → Cartesia (TTS) | FastAPI backend, Next.js frontend, Supabase (auth + DB), Qdrant (vectors), Upstash Redis (session cache).
+
+---
+
 ## Voice Pipeline (per request)
 
 ```
-Browser                                     Backend (FastAPI, port 8000)
-───────                                     ────────────────────────────
+Browser                                     Backend (FastAPI :8000)
+───────                                     ──────────────────────
 
 1. User clicks mic → MediaRecorder starts
-   AnalyserNode → WaveformVisualizer (canvas)
+   AnalyserNode feeds WaveformVisualizer
 
 2. User clicks mic again → recorder.stop()
-   Blob collected (audio/webm)
+   webm Blob collected
 
-3. POST /api/voice ────────────────────────→
-   FormData:
-     audio      = webm blob
-     history    = last 10 turns (Gemini format)
-     user_id    = UUID from localStorage (persistent, no auth)
-     session_id = UUID per browser session
+3. POST /api/voice/stream ─────────────────→
+   FormData: audio, history (last 10 turns),
+             user_id, session_id
 
-                                            4. Deepgram REST
-                                               POST listen?model=nova-2
+                                            4. Deepgram REST (nova-2)
                                                → transcript string
 
-                                            5. CONCURRENTLY (both 1.5s timeout):
+                                            ── SSE event 1: "transcript" ──→
+
+                                            5. CONCURRENTLY (1.5s timeout each):
                                                ├─ Gemini intent classifier
                                                │  → web_search / financial_data /
-                                               │     document_qa / memory_operation /
-                                               │     general_conversation
+                                               │     document_qa / general_conversation
                                                └─ Supabase pgvector recall
                                                   → "Things I know about you: ..."
 
-                                            6. Tool dispatch (based on intent):
-                                               web_search   → Tavily + Exa parallel
+                                            6. Tool dispatch (intent-based):
+                                               web_search   → Tavily + Exa (parallel)
                                                financial    → Polygon.io REST
                                                document_qa  → Qdrant vector search
-                                               general      → skip (no retrieval)
+                                               general      → skip
 
                                             7. Gemini 2.5 Flash
-                                               system_prompt + memories + context
-                                               + conversation history + transcript
-                                               → response text (max 200 tokens)
+                                               system_prompt + memories + tool context
+                                               + history + transcript → response text
 
-                                            8. Cartesia TTS
-                                               POST tts/bytes, sonic-english voice
-                                               raw PCM → wrapped in WAV header
-                                               → base64 encoded
+                                            ── SSE event 2: "response" + citations ──→
 
-                                            9. Background tasks (fire-and-forget):
+                                            8. Cartesia TTS (sonic-english)
+                                               PCM → WAV header → base64
+
+                                            9. Background (fire-and-forget):
                                                ├─ Redis: save turn (24h TTL)
                                                └─ Gemini: extract facts → Supabase pgvector
 
-   ←─────────────────────────────────────── 10. JSON response:
-                                                { transcript, response, audio, citations, intent }
+                                            ── SSE event 3: "audio" (base64 WAV) ──→
+                                            ── SSE event 4: "done" ──────────────→
 
-11. Display transcript in panel
-12. new Audio(objectURL).play() → hear Garvis
-13. If citations → Sources button appears → SourceDrawer slide-out
+4. Display transcript + response text
+5. Decode base64 → Blob → Audio.play()
+6. Citations → Sources button → SourceDrawer
 ```
 
-## Why HTTP POST (not WebSocket)
-
-WebSocket streaming was the original plan but failed on Windows due to:
-- `websockets` v15 API breaking change (`ClientConnection` has no `.closed` attribute)
-- Deepgram streaming + Finalize timing issues
-- 3 concurrent async tasks with silent error swallowing
-- AudioWorklet cross-origin constraints on Windows
-
-HTTP POST is ~3s round-trip (vs 1.5s target) but it reliably works. Same approach used by the reference implementation.
+---
 
 ## Frontend State Machine
 
 ```
-idle → (click mic) → listening → (click mic) → thinking → speaking → idle
-                                               (Deepgram+Gemini+Cartesia)
+idle → [click mic] → listening → [click mic] → thinking → speaking → idle
+                                 (waiting for SSE)
 ```
 
-Interrupt: clicking mic while speaking calls `audio.pause()` → back to idle.
+Interrupt: clicking mic while speaking calls `audio.pause()` → resets to idle.
 
-## User Identity
+---
 
-No auth yet. Each browser gets a persistent UUID stored in `localStorage` under `garvis_user_id`. This UUID is the `user_id` sent with every voice request and used to namespace:
-- Qdrant document collections
-- Supabase memory rows
-- Redis session keys
+## Latency Profile
 
-## Conversation History
+| Step | Time |
+|------|------|
+| Deepgram STT | ~700ms → transcript SSE fires |
+| Intent + memory recall (parallel) | ~500ms |
+| Tool dispatch | 0–800ms (skipped for general) |
+| Gemini response | ~800ms → response SSE fires |
+| Cartesia TTS | ~800ms → audio SSE fires |
+| **Total to first audio** | **~2.5–3.5s** |
 
-Stored in React state (`historyRef` in `useVoiceSession.ts`). Last 10 turns sent with each POST in Gemini format:
-```json
-[
-  { "role": "user",  "parts": [{ "text": "..." }] },
-  { "role": "model", "parts": [{ "text": "..." }] }
-]
-```
-Lost on page refresh (in-memory only). Redis short-term memory is the persistence layer for session history when keys are configured.
+SSE streaming shows transcript at ~700ms and text at ~2s — perceived latency is lower than full round-trip.
+
+---
+
+## User Identity & Auth
+
+- **Auth:** Supabase Auth (Google OAuth + email/password)
+- **user_id:** Supabase `user.id` (UUID), sent as `x-user-id` header or `user_id` form field
+- **Namespacing:** user_id scopes Qdrant documents, Supabase memories, Redis sessions, usage plans
+- **Fallback:** If user is not authenticated, localStorage UUID is used (guest mode)
+
+---
 
 ## Document Upload Flow
 
 ```
-POST /api/documents/upload (multipart, file + user_id)
-  → parser.py: Unstructured.io extracts text
-  → chunker.py: 800-char chunks, 200-char overlap
-  → embedder.py: OpenAI text-embedding-3-small → 1536-dim vectors
-  → store.py: Qdrant upsert, namespaced by user_id + doc_id
+POST /api/documents/upload (multipart: file, x-user-id)
+  1. Check doc quota (user_plans.doc_count vs doc_limit)
+  2. Parse: Unstructured.io (PDF/DOCX) or UTF-8 decode (TXT)
+  3. Chunk: 800-char semantic chunks, 200-char overlap
+  4. Embed: OpenAI text-embedding-3-small (1536-dim), concurrent
+  5. Store: Qdrant upsert, namespaced user_id + doc_id
+  6. Increment: doc_count in Supabase user_plans (background)
+Response: { doc_id, chunks, filename }
 ```
 
-When user asks about a document, intent classifier fires `document_qa`, Qdrant returns top-5 chunks, injected into Gemini prompt.
+When user asks about a document → intent = `document_qa` → Qdrant top-5 chunks → injected into Gemini prompt.
 
-## Billing
+---
 
-- Free plan: 20 min/day, web search only
-- Pro plan ($15/mo): 300 min/month, 50 doc uploads, memory, financial data
-- Stripe checkout: `POST /api/billing/checkout` → redirect URL
-- Webhook: `POST /api/billing/webhook` handles `checkout.session.completed`, `customer.subscription.deleted`, `customer.subscription.paused`
-- **Status:** Routes wired, Stripe webhook temporarily pointing to google.com for dev. Feature gating not yet implemented.
+## Memory Flow
+
+```
+Each turn → background tasks:
+  ├─ Redis LPUSH session:{id}:turns  (short-term, 24h TTL)
+  └─ When history ≥ 4 turns:
+       Gemini extracts 3–5 facts → embed → Supabase pgvector upsert
+
+Next turn → at start, concurrently with intent:
+  Supabase pgvector cosine search → top 5 facts
+  → injected into system prompt as "Things I know about you: ..."
+```
+
+---
+
+## Billing & Feature Gating
+
+- **Free:** 1200 sec/day voice (20 min), 3 doc uploads
+- **Pro:** 18000 sec/month voice (300 min), 50 doc uploads
+- **Enforcement:** `check_voice_limit()` / `check_doc_limit()` before processing; HTTP 429 if exceeded
+- **Upgrade:** Stripe checkout → webhook `checkout.session.completed` → `upgrade_user_to_pro()`
+- **Reset:** Daily (free) or monthly (pro) via `reset_at` timestamp in `user_plans`
+
+---
 
 ## Deployment (planned)
 
-- Backend: Railway (`python:3.11-slim` Docker)
-- Frontend: Vercel
-- DB: Supabase (Postgres + pgvector)
-- Vector: Qdrant Cloud
-- Cache: Upstash Redis
+| Service | Platform |
+|---------|----------|
+| Backend | Railway (`python:3.11-slim`) |
+| Frontend | Vercel |
+| Database | Supabase (Postgres + pgvector) |
+| Vectors | Qdrant Cloud |
+| Cache | Upstash Redis |
+
+---
+
+## Why HTTP POST + SSE (not WebSocket)
+
+WebSocket failed on Windows due to `websockets` v15 API changes, Deepgram streaming timing issues, AudioWorklet cross-origin constraints, and silent async task failures. HTTP POST is reliable; SSE gives incremental updates without the complexity.

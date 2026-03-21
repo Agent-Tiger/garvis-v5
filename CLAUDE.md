@@ -16,9 +16,20 @@ See `docs/architecture.md` for the full breakdown.
 **Short version:**
 
 ```
-Browser mic → MediaRecorder (webm) → POST /api/voice → base64 WAV response → Audio.play()
+Browser mic → MediaRecorder (webm) → POST /api/voice/stream (SSE) → transcript → text → WAV → done
 Backend: Deepgram REST → [intent + memory in parallel] → tool dispatch → Gemini → Cartesia → WAV
 ```
+
+## Docs Index
+
+| File | Contents |
+|------|----------|
+| `docs/architecture.md` | Full pipeline diagrams, auth, latency, billing overview |
+| `docs/backend.md` | Routes, services, tools, memory modules |
+| `docs/frontend.md` | Pages, components, hooks, types |
+| `docs/database.md` | Supabase schema, Qdrant, Redis, auth setup |
+| `docs/api-keys.md` | All API keys, which phase they unlock, status |
+| `docs/what-works-now.md` | Current working state + known issues |
 
 ## Run Commands (Windows)
 
@@ -44,15 +55,17 @@ npm run dev
 
 ## Key Files
 
-- `backend/app/api/routes/voice.py` — the entire voice pipeline in one file
+- `backend/app/api/routes/voice.py` — entire voice pipeline (STT → LLM → TTS, SSE streaming)
 - `backend/app/pipeline/prompts/system_prompt.py` — Garvis personality prompt
-- `backend/app/config/settings.py` — all env vars (Pydantic BaseSettings, loads from .env)
-- `frontend/src/hooks/useVoiceSession.ts` — all voice logic on the frontend
+- `backend/app/config/settings.py` — all env vars (Pydantic BaseSettings, loads from `.env`)
+- `backend/app/services/usage.py` — feature gating (quota check + increment)
+- `frontend/src/hooks/useVoiceSession.ts` — all voice + SSE logic on the frontend
+- `frontend/src/hooks/useAuth.ts` — Supabase auth (Google OAuth + email)
 - `frontend/src/components/voice/VoiceInterface.tsx` — main UI component
 
-## API Keys Status (as of last session)
+## API Keys Status
 
-See `docs/api-keys.md`. All keys set except `POLYGON_API_KEY`.
+See `docs/api-keys.md`. All keys set except `POLYGON_API_KEY` (financial data — not needed now).
 
 ## Garvis Personality (use exactly)
 
