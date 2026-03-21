@@ -21,57 +21,132 @@ export function VoiceInterface() {
     micAnalyserNode,
     ttsAnalyserNode,
     citations,
+    ttsProvider,
+    setTtsProvider,
+    handsFreeEnabled,
+    enableHandsFree,
+    disableHandsFree,
+    vadAnalyserNode,
   } = useVoiceSession();
 
-  const isListening = pipelineState === "listening" || isRecording;
-  const isSpeaking = pipelineState === "speaking";
+  const isListening    = pipelineState === "listening" || isRecording;
+  const isSpeaking     = pipelineState === "speaking";
+  const waveformActive = isListening || isSpeaking || handsFreeEnabled;
 
-  // Show mic waveform while listening, TTS waveform while speaking
   const activeAnalyser = isListening
     ? micAnalyserNode
     : isSpeaking
     ? ttsAnalyserNode
+    : handsFreeEnabled
+    ? vadAnalyserNode
     : null;
-  const waveformActive = isListening || isSpeaking;
 
   return (
-    <>
-      <div className="flex flex-col h-full w-full max-w-lg mx-auto">
-        {/* Top area: branding + waveform + status */}
-        <div className="flex flex-col items-center gap-4 pt-10 pb-6 px-4 border-b border-zinc-900">
-          {/* Logo / Wordmark */}
-          <div className="flex items-center gap-2 mb-2">
-            <GarvisLogo />
-            <span className="text-xl font-semibold text-white tracking-tight">
-              Garvis
-            </span>
-          </div>
-
-          {/* Waveform */}
-          <WaveformVisualizer
-            analyserNode={activeAnalyser}
-            active={waveformActive}
-          />
-
-          {/* Pipeline state indicator */}
-          <StatusIndicator state={pipelineState} />
-        </div>
-
-        {/* Middle: Transcript */}
-        <TranscriptPanel transcript={transcript} />
-
-        {/* Bottom: Voice button */}
-        <div className="flex flex-col items-center pb-10 pt-6 border-t border-zinc-900">
-          <VoiceButton
-            isRecording={isRecording}
-            pipelineState={pipelineState}
-            onStart={pipelineState === "speaking" ? interrupt : startRecording}
-            onStop={stopRecording}
-          />
-        </div>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        width: "100%",
+        background: "var(--bg)",
+        overflow: "hidden",
+      }}
+    >
+      {/* ── Conversation area ─────────────────────────── */}
+      <div style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+        {transcript.length === 0 ? (
+          <EmptyState pipelineState={pipelineState} />
+        ) : (
+          <TranscriptPanel transcript={transcript} />
+        )}
       </div>
 
-      {/* Sources drawer */}
+      {/* ── Control bar ───────────────────────────────── */}
+      <div
+        style={{
+          flexShrink: 0,
+          borderTop: "1px solid var(--border)",
+          background: "var(--bg)",
+          padding: "1.25rem 2rem 2rem",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "0.875rem",
+        }}
+      >
+        {/* TTS Provider toggle */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+            fontFamily: "'Space Mono', monospace",
+            fontSize: "0.55rem",
+            letterSpacing: "0.1em",
+            textTransform: "uppercase" as const,
+            color: "var(--text3)",
+          }}
+        >
+          <span style={{ color: ttsProvider === "cartesia" ? "var(--gold)" : "var(--text3)" }}>
+            Cartesia
+          </span>
+          <button
+            onClick={() => setTtsProvider(ttsProvider === "cartesia" ? "elevenlabs" : "cartesia")}
+            style={{
+              position: "relative",
+              width: "36px",
+              height: "18px",
+              borderRadius: "9px",
+              border: "1px solid var(--border)",
+              background: ttsProvider === "elevenlabs" ? "var(--gold-dim)" : "var(--surface)",
+              cursor: "pointer",
+              padding: 0,
+              transition: "background 0.2s",
+            }}
+            aria-label="Toggle TTS provider"
+          >
+            <span
+              style={{
+                position: "absolute",
+                top: "2px",
+                left: ttsProvider === "elevenlabs" ? "18px" : "2px",
+                width: "12px",
+                height: "12px",
+                borderRadius: "50%",
+                background: ttsProvider === "elevenlabs" ? "var(--gold)" : "var(--text3)",
+                transition: "left 0.2s, background 0.2s",
+              }}
+            />
+          </button>
+          <span style={{ color: ttsProvider === "elevenlabs" ? "var(--gold)" : "var(--text3)" }}>
+            ElevenLabs
+          </span>
+        </div>
+
+        {/* Status */}
+        <StatusIndicator state={pipelineState} handsFreeEnabled={handsFreeEnabled} />
+
+        {/* Waveform */}
+        <div style={{ height: "24px", display: "flex", alignItems: "center" }}>
+          {waveformActive ? (
+            <WaveformVisualizer analyserNode={activeAnalyser} active={waveformActive} />
+          ) : (
+            <div style={{ height: "1px", width: "100px", background: "var(--border)" }} />
+          )}
+        </div>
+
+        {/* Voice button (includes hands-free toggle + mic + hint) */}
+        <VoiceButton
+          isRecording={isRecording}
+          pipelineState={pipelineState}
+          handsFreeEnabled={handsFreeEnabled}
+          onStart={pipelineState === "speaking" ? interrupt : startRecording}
+          onStop={stopRecording}
+          onToggleHandsFree={handsFreeEnabled ? disableHandsFree : enableHandsFree}
+        />
+      </div>
+
+      {/* ── Sources drawer ────────────────────────────── */}
       <SourceDrawer
         citations={citations}
         intent=""
@@ -79,96 +154,138 @@ export function VoiceInterface() {
         onClose={() => setDrawerOpen(false)}
       />
 
-      {/* Floating sources button — only shown when citations exist */}
+      {/* ── Sources button ────────────────────────────── */}
       {citations.length > 0 && (
         <button
           onClick={() => setDrawerOpen(true)}
-          className="fixed bottom-8 right-8 z-40 flex items-center gap-2 rounded-full bg-zinc-800 border border-zinc-700 px-4 py-2.5 text-sm font-medium text-white shadow-lg hover:bg-zinc-700 transition-colors"
-          aria-label={`View ${citations.length} source${citations.length !== 1 ? "s" : ""}`}
+          style={{
+            position: "fixed",
+            bottom: "7rem",
+            right: "1.5rem",
+            zIndex: 40,
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+            padding: "0.5rem 1rem",
+            background: "var(--surface)",
+            border: "1px solid var(--gold-dim)",
+            borderRadius: "var(--radius)",
+            color: "var(--gold)",
+            fontFamily: "'Space Mono', monospace",
+            fontSize: "0.6rem",
+            letterSpacing: "0.1em",
+            textTransform: "uppercase" as const,
+            cursor: "pointer",
+          }}
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-          >
-            <path
-              d="M2 4h12M2 8h8M2 12h5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
           Sources
-          <span className="inline-flex items-center justify-center h-5 min-w-[20px] rounded-full bg-white text-zinc-950 text-xs font-bold px-1">
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "18px",
+              height: "18px",
+              borderRadius: "50%",
+              background: "var(--gold)",
+              color: "var(--bg)",
+              fontSize: "0.6rem",
+              fontWeight: 700,
+            }}
+          >
             {citations.length}
           </span>
         </button>
       )}
-    </>
+    </div>
   );
 }
 
-function GarvisLogo() {
+function EmptyState({ pipelineState }: { pipelineState: string }) {
+  const isThinking = pipelineState === "thinking";
+
   return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 28 28"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
+    <div
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: "1.5rem",
+        padding: "2rem",
+        position: "relative",
+      }}
     >
-      <circle cx="14" cy="14" r="13" stroke="white" strokeWidth="1.5" />
-      {/* Sound wave lines */}
-      <line
-        x1="8"
-        y1="14"
-        x2="8"
-        y2="14"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinecap="round"
+      {/* Subtle gold glow */}
+      <div
+        style={{
+          position: "absolute",
+          top: "50%",
+          left: "50%",
+          transform: "translate(-50%, -50%)",
+          width: "320px",
+          height: "320px",
+          borderRadius: "50%",
+          background: "radial-gradient(circle, rgba(181,159,74,0.05) 0%, transparent 70%)",
+          pointerEvents: "none",
+        }}
       />
-      <line
-        x1="10"
-        y1="11"
-        x2="10"
-        y2="17"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <line
-        x1="13"
-        y1="9"
-        x2="13"
-        y2="19"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <line
-        x1="16"
-        y1="11"
-        x2="16"
-        y2="17"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <line
-        x1="19"
-        y1="14"
-        x2="19"
-        y2="14"
-        stroke="white"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-    </svg>
+
+      {/* Static waveform icon */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "3px",
+          height: "24px",
+          opacity: isThinking ? 1 : 0.3,
+          position: "relative",
+          zIndex: 1,
+        }}
+      >
+        {[8, 16, 24, 16, 8].map((h, i) => (
+          <div
+            key={i}
+            style={{
+              width: "2px",
+              height: `${h}px`,
+              background: "var(--gold)",
+              borderRadius: "1px",
+            }}
+          />
+        ))}
+      </div>
+
+      {/* Prompt text */}
+      <div style={{ textAlign: "center", position: "relative", zIndex: 1 }}>
+        <h2
+          style={{
+            fontFamily: "'Instrument Serif', serif",
+            fontSize: "clamp(1.5rem, 4vw, 2.25rem)",
+            fontWeight: 400,
+            color: "var(--text)",
+            margin: "0 0 0.625rem",
+            letterSpacing: "-0.01em",
+          }}
+        >
+          {isThinking ? "Thinking…" : "Speak to Garvis"}
+        </h2>
+        <p
+          style={{
+            fontFamily: "'Space Mono', monospace",
+            fontSize: "0.6rem",
+            letterSpacing: "0.14em",
+            textTransform: "uppercase",
+            color: "var(--text3)",
+            margin: 0,
+          }}
+        >
+          {isThinking
+            ? "Processing your request"
+            : "Hold the button below or enable hands-free"}
+        </p>
+      </div>
+    </div>
   );
 }
-

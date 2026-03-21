@@ -19,7 +19,7 @@ import re
 import wave
 
 import httpx
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from google import genai
 from google.genai import types as gtypes
@@ -39,6 +39,7 @@ router = APIRouter()
 
 # Module-level client for connection pooling (reuses TCP connections)
 _http_client: httpx.AsyncClient | None = None
+_gemini_client: genai.Client | None = None
 
 def get_http_client() -> httpx.AsyncClient:
     global _http_client
@@ -46,9 +47,16 @@ def get_http_client() -> httpx.AsyncClient:
         _http_client = httpx.AsyncClient(timeout=30.0)
     return _http_client
 
-_CARTESIA_VOICE_ID = "a0e99841-438c-4a64-b679-ae501e7d6091"
-_CARTESIA_VERSION  = "2024-06-10"
-_SAMPLE_RATE       = 22050
+def get_gemini_client() -> genai.Client:
+    global _gemini_client
+    if _gemini_client is None:
+        _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    return _gemini_client
+
+_CARTESIA_VOICE_ID   = "5ee9feff-1265-424a-9d7f-8e4d431a12c7"
+_CARTESIA_VERSION    = "2024-06-10"
+_ELEVENLABS_VOICE_ID = "pNInz6obpgDQGcFmaJgB"   # Adam — neutral, clear
+_SAMPLE_RATE         = 22050
 _MARKDOWN_RE       = re.compile(
     r"(\*{1,2}|_{1,2}|~~|`+)|^#{1,6}\s+|^[-*+]\s+", re.MULTILINE
 )
@@ -185,9 +193,10 @@ async def voice(
         _safe_classify(), _safe_recall()
     )
 
-    intent    = intent_result.get("intent", "general_conversation")
-    entities  = intent_result.get("entities", [])
-    queries   = intent_result.get("rephrased_queries", [transcript])
+    intent        = intent_result.get("intent", "general_conversation")
+    entities      = intent_result.get("entities", [])
+    queries       = intent_result.get("rephrased_queries", [transcript])
+    gmail_filters = intent_result.get("gmail_filters", {})
     logger.info("Intent: %s | entities: %s", intent, entities)
 
     # ── 3. Tool dispatch (web search / financial / document QA) ──────────
@@ -203,6 +212,7 @@ async def voice(
                     queries=queries,
                     user_id=user_id,
                     settings=settings,
+                    gmail_filters=gmail_filters,
                 ),
                 timeout=4.0,
             )
@@ -219,7 +229,23 @@ async def voice(
     if memory_context:
         system += f"\n\n{memory_context}"
     if not context.is_empty():
-        system += f"\n\nRelevant information you can draw on (do not cite sources directly):\n{context.content}"
+        if context.intent in ("gmail_search", "gmail_send", "gmail_reply"):
+            system += (
+                "\n\nHere are the relevant emails from the user's inbox:\n"
+                f"{context.content}\n\n"
+                "Brief the user on what matters in one or two spoken sentences. "
+                "Lead with the most important email. Use first names only. "
+                "Use the dates naturally ('yesterday', 'last Tuesday'). "
+                "Don't say 'I found X emails'. Don't list all emails unless explicitly asked."
+            )
+        elif context.intent == "gmail_confirm_send":
+            system += (
+                "\n\nEmail action result:\n"
+                f"{context.content}\n\n"
+                "Tell the user what happened in one natural sentence."
+            )
+        else:
+            system += f"\n\nRelevant information you can draw on (do not cite sources directly):\n{context.content}"
 
     # ── 5. Gemini LLM ─────────────────────────────────────────────────────
     try:
@@ -229,7 +255,7 @@ async def voice(
 
     contents = history_data + [{"role": "user", "parts": [{"text": transcript}]}]
 
-    gemini = genai.Client(api_key=settings.GEMINI_API_KEY)
+    gemini = get_gemini_client()
     resp = await gemini.aio.models.generate_content(
         model="models/gemini-2.5-flash",
         contents=contents,
@@ -238,6 +264,15 @@ async def voice(
             temperature=0.7,
             max_output_tokens=200,
             thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
+            tools=[
+                gtypes.Tool(
+                    google_search=gtypes.GoogleSearchRetrieval(
+                        dynamic_retrieval_config=gtypes.DynamicRetrievalConfig(
+                            dynamic_threshold=0.6
+                        )
+                    )
+                )
+            ],
         ),
     )
     response_text = (resp.text or "").strip()
@@ -255,9 +290,16 @@ async def voice(
             "Content-Type":     "application/json",
         },
         json={
-            "model_id":  "sonic-english",
+            "model_id":  "sonic-3",
             "transcript": _strip_md(response_text),
-            "voice":     {"mode": "id", "id": _CARTESIA_VOICE_ID},
+            "voice": {
+                "mode": "id",
+                "id": _CARTESIA_VOICE_ID,
+                "__experimental_controls": {
+                    "speed": "normal",
+                    "emotion": ["positivity:high", "curiosity:low"],
+                },
+            },
             "output_format": {
                 "container":   "raw",
                 "encoding":    "pcm_s16le",
@@ -302,6 +344,7 @@ async def voice_stream(
     history: str = Form("[]"),
     user_id: str = Form("guest"),
     session_id: str = Form(""),
+    tts_provider: str = Form("cartesia"),
 ):
     """SSE streaming version of the voice endpoint.
 
@@ -380,9 +423,10 @@ async def voice_stream(
 
         intent_result, memory_context = await asyncio.gather(_safe_classify(), _safe_recall())
 
-        intent   = intent_result.get("intent", "general_conversation")
-        entities = intent_result.get("entities", [])
-        queries  = intent_result.get("rephrased_queries", [transcript_text])
+        intent        = intent_result.get("intent", "general_conversation")
+        entities      = intent_result.get("entities", [])
+        queries       = intent_result.get("rephrased_queries", [transcript_text])
+        gmail_filters = intent_result.get("gmail_filters", {})
         logger.info("Stream intent: %s", intent)
 
         # ── 3. Tool dispatch ──────────────────────────────────────────
@@ -398,6 +442,7 @@ async def voice_stream(
                         queries=queries,
                         user_id=user_id,
                         settings=settings,
+                        gmail_filters=gmail_filters,
                     ),
                     timeout=4.0,
                 )
@@ -409,7 +454,23 @@ async def voice_stream(
         if memory_context:
             system += f"\n\n{memory_context}"
         if not context.is_empty():
-            system += f"\n\nRelevant information (do not cite sources directly):\n{context.content}"
+            if context.intent in ("gmail_search", "gmail_send", "gmail_reply"):
+                system += (
+                    "\n\nHere are the relevant emails from the user's inbox:\n"
+                    f"{context.content}\n\n"
+                    "Brief the user on what matters in one or two spoken sentences. "
+                    "Lead with the most important email. Use first names only. "
+                    "Use the dates naturally ('yesterday', 'last Tuesday'). "
+                    "Don't say 'I found X emails'. Don't list all emails unless explicitly asked."
+                )
+            elif context.intent == "gmail_confirm_send":
+                system += (
+                    "\n\nEmail action result:\n"
+                    f"{context.content}\n\n"
+                    "Tell the user what happened in one natural sentence."
+                )
+            else:
+                system += f"\n\nRelevant information (do not cite sources directly):\n{context.content}"
 
         # ── 5. Gemini LLM ─────────────────────────────────────────────
         try:
@@ -420,7 +481,7 @@ async def voice_stream(
         contents = history_data + [{"role": "user", "parts": [{"text": transcript_text}]}]
 
         try:
-            gemini = genai.Client(api_key=settings.GEMINI_API_KEY)
+            gemini = get_gemini_client()
             resp = await gemini.aio.models.generate_content(
                 model="models/gemini-2.5-flash",
                 contents=contents,
@@ -429,6 +490,15 @@ async def voice_stream(
                     temperature=0.7,
                     max_output_tokens=200,
                     thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
+                    tools=[
+                        gtypes.Tool(
+                            google_search=gtypes.GoogleSearchRetrieval(
+                                dynamic_retrieval_config=gtypes.DynamicRetrievalConfig(
+                                    dynamic_threshold=0.6
+                                )
+                            )
+                        )
+                    ],
                 ),
             )
             response_text = (resp.text or "").strip()
@@ -450,35 +520,68 @@ async def voice_stream(
             yield f"data: {_json.dumps({'type': 'done'})}\n\n"
             return
 
-        # ── 6. Cartesia TTS → WAV ─────────────────────────────────────
+        # ── 6. TTS — streaming (Cartesia or ElevenLabs) ──────────────
         try:
-            r = await client.post(
-                "https://api.cartesia.ai/tts/bytes",
-                headers={
-                    "X-API-Key":        settings.CARTESIA_API_KEY,
-                    "Cartesia-Version": _CARTESIA_VERSION,
-                    "Content-Type":     "application/json",
-                },
-                json={
-                    "model_id":  "sonic-english",
-                    "transcript": _strip_md(response_text),
-                    "voice":     {"mode": "id", "id": _CARTESIA_VOICE_ID},
-                    "output_format": {
-                        "container":   "raw",
-                        "encoding":    "pcm_s16le",
-                        "sample_rate": _SAMPLE_RATE,
+            if tts_provider == "elevenlabs" and settings.ELEVENLABS_API_KEY:
+                async with client.stream(
+                    "POST",
+                    f"https://api.elevenlabs.io/v1/text-to-speech/{_ELEVENLABS_VOICE_ID}/stream",
+                    headers={
+                        "xi-api-key":   settings.ELEVENLABS_API_KEY,
+                        "Content-Type": "application/json",
                     },
-                },
-            )
-            r.raise_for_status()
-            wav_bytes = _pcm_to_wav(r.content)
-            audio_b64 = base64.b64encode(wav_bytes).decode()
+                    params={"output_format": "pcm_22050"},
+                    json={
+                        "text":     _strip_md(response_text),
+                        "model_id": "eleven_flash_v2_5",
+                        "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+                    },
+                ) as tts_r:
+                    tts_r.raise_for_status()
+                    async for chunk in tts_r.aiter_bytes(chunk_size=4096):
+                        if chunk:
+                            yield f"data: {_json.dumps({'type': 'audio_chunk', 'data': base64.b64encode(chunk).decode()})}\n\n"
+            else:
+                async with client.stream(
+                    "POST",
+                    "https://api.cartesia.ai/tts/sse",
+                    headers={
+                        "X-API-Key":        settings.CARTESIA_API_KEY,
+                        "Cartesia-Version": _CARTESIA_VERSION,
+                        "Content-Type":     "application/json",
+                    },
+                    json={
+                        "model_id":   "sonic-3",
+                        "transcript": _strip_md(response_text),
+                        "voice": {
+                            "mode": "id",
+                            "id": _CARTESIA_VOICE_ID,
+                            "__experimental_controls": {
+                                "speed": "normal",
+                                "emotion": ["positivity:high", "curiosity:low"],
+                            },
+                        },
+                        "output_format": {
+                            "container":   "raw",
+                            "encoding":    "pcm_s16le",
+                            "sample_rate": _SAMPLE_RATE,
+                        },
+                    },
+                ) as tts_r:
+                    tts_r.raise_for_status()
+                    async for line in tts_r.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        tts_chunk = _json.loads(line[6:])
+                        if tts_chunk.get("type") == "chunk":
+                            yield f"data: {_json.dumps({'type': 'audio_chunk', 'data': tts_chunk['data']})}\n\n"
+                        elif tts_chunk.get("type") == "done":
+                            break
+            yield f"data: {_json.dumps({'type': 'audio_done'})}\n\n"
         except Exception as exc:
             logger.error("TTS failed: %s", exc)
             yield f"data: {_json.dumps({'type': 'done'})}\n\n"
             return
-
-        yield f"data: {_json.dumps({'type': 'audio', 'data': audio_b64})}\n\n"
 
         # ── 7. Background save ────────────────────────────────────────
         updated_history = history_data + [
@@ -499,3 +602,47 @@ async def voice_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ── Session history endpoint ───────────────────────────────────────────────────
+
+@router.get("/api/session/history")
+async def get_session_history(
+    session_id: str = Query(...),
+    user_id: str = Query(default="guest"),
+    limit: int = Query(default=10),
+):
+    """Return recent turns from Redis for session history reload on page refresh."""
+    try:
+        session = SessionMemory(
+            session_id=session_id,
+            redis_url=settings.UPSTASH_REDIS_URL,
+            redis_token=settings.UPSTASH_REDIS_TOKEN,
+        )
+        raw_turns = await session.get_turns(limit)
+    except Exception as exc:
+        logger.warning("get_session_history: error — %s", exc)
+        return {"turns": []}
+
+    # raw_turns is a flat list of {role, content} dicts (user/assistant pairs)
+    # Repack into {user, assistant} objects for frontend consumption
+    turns: list[dict] = []
+    i = 0
+    while i < len(raw_turns):
+        turn: dict = {}
+        if raw_turns[i].get("role") == "user":
+            turn["user"] = raw_turns[i].get("content", "")
+            if i + 1 < len(raw_turns) and raw_turns[i + 1].get("role") == "assistant":
+                turn["assistant"] = raw_turns[i + 1].get("content", "")
+                i += 2
+            else:
+                i += 1
+        elif raw_turns[i].get("role") == "assistant":
+            turn["assistant"] = raw_turns[i].get("content", "")
+            i += 1
+        else:
+            i += 1
+        if turn:
+            turns.append(turn)
+
+    return {"turns": turns}

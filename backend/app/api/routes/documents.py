@@ -8,11 +8,22 @@ from app.config.settings import settings
 from app.documents.chunker import chunk_text
 from app.documents.embedder import embed_text
 from app.documents.parser import parse_document
-from app.documents.store import store_document
+from app.documents.store import store_document, list_user_documents
 from app.services.usage import check_doc_limit, increment_doc_count
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.get("/api/documents/list")
+async def list_documents(x_user_id: str = Header(default="anonymous")):
+    """List all documents uploaded by this user."""
+    docs = await list_user_documents(
+        user_id=x_user_id,
+        qdrant_url=settings.QDRANT_URL,
+        qdrant_key=settings.QDRANT_API_KEY,
+    )
+    return {"documents": docs}
 
 
 @router.post("/api/documents/upload")

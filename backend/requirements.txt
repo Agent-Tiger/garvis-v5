@@ -27,3 +27,8 @@ polygon-api-client
 
 # Phase 6 — billing (optional)
 stripe
+
+# New integrations
+google-api-python-client
+notion-client
+slack-sdk

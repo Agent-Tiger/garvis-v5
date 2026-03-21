@@ -19,6 +19,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload-dir app
 | `app/api/routes/voice.py` | `/api/voice` | Voice pipeline (main) |
 | `app/api/routes/documents.py` | `/api/documents` | Document upload + RAG |
 | `app/api/routes/billing.py` | `/api/billing` | Stripe checkout + webhook + usage |
+| `app/api/routes/gmail.py` | `/api/gmail` | Gmail OAuth flow + status + disconnect |
 | `app/api/routes/health.py` | `/api/health` | Health check |
 
 ---
@@ -159,7 +160,7 @@ Lazy-init Stripe module. `create_checkout_session()`, `construct_webhook_event()
 
 `classify_intent(transcript, gemini_api_key)` → `{ intent, entities, rephrased_queries }`
 
-Intents: `web_search`, `financial_data`, `document_qa`, `memory_operation`, `general_conversation`
+Intents: `web_search`, `financial_data`, `document_qa`, `memory_operation`, `gmail_search`, `gmail_send`, `general_conversation`
 
 Always returns `general_conversation` on error.
 
@@ -168,6 +169,8 @@ Always returns `general_conversation` on error.
 `dispatch(intent, entities, queries, user_id, settings)` → `ContextPayload`
 
 Routes intent to the appropriate tool module. Returns empty payload for `general_conversation`.
+
+> Gmail routing: builds query from `entities` only (never `rephrased_queries`). Empty entities → `in:inbox`. See `lessons-learned.md`.
 
 ### Web Search (`app/tools/web_search.py`)
 
@@ -186,6 +189,27 @@ Detects ticker symbols (1–5 uppercase letters), fetches Polygon.io snapshots. 
 `document_qa(query, user_id, openai_key, qdrant_url, qdrant_key)` → `ContextPayload`
 
 Embeds query, searches Qdrant (user_id filtered), returns top 5 chunk snippets + citations.
+
+### Gmail (`app/tools/gmail.py`)
+
+`gmail_search(query, user_id, client_id, client_secret, supabase_url, supabase_key)` → `ContextPayload`
+
+- Fetches valid token from `user_oauth_tokens`, auto-refreshes if within 60s of expiry
+- Gmail search with `format=full`, decodes body: `text/plain` → `text/html` (strip tags) → snippet fallback
+- Returns `[Gmail not connected]` content if no token found
+
+`gmail_send(draft_context, ...)` → `ContextPayload` — returns draft for Garvis to read back; does not send
+
+`gmail_confirm_send(to, subject, body, ...)` → `ContextPayload` — actually sends via Gmail REST API
+
+**Gmail routes (`app/api/routes/gmail.py`):**
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/gmail/auth` | Returns Google OAuth consent URL (HMAC-signed state) |
+| `GET /api/gmail/callback` | Exchanges code → stores tokens in Supabase |
+| `GET /api/gmail/status` | Returns `{ connected: bool }` |
+| `DELETE /api/gmail/disconnect` | Revokes token + deletes from Supabase |
 
 ### Normalizer (`app/tools/normalizer.py`)
 
@@ -237,9 +261,9 @@ Uses Gemini 2.5 Flash with JSON mode to extract 3–5 memorable facts from conve
 
 ## System Prompt (`app/pipeline/prompts/system_prompt.py`)
 
-`build_system_prompt()` → injects current date. See `CLAUDE.md` for full personality rules.
+`build_system_prompt()` → injects current date.
 
-Key rules: no markdown, no filler phrases, ≤80 words by default, one concrete analogy before abstract, natural conversational acknowledgments.
+Key rules: no markdown, no lists, 1–3 sentences by default, hard-banned filler phrases ("Great question", "Certainly", etc.), contractions required, emotional acknowledgment before advice, no trailing questions, synthesize sources without attribution.
 
 ---
 

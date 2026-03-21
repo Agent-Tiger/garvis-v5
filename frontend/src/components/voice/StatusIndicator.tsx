@@ -4,62 +4,109 @@ import type { PipelineState } from "@/types";
 
 interface StatusIndicatorProps {
   state: PipelineState;
+  handsFreeEnabled?: boolean;
 }
 
-export function StatusIndicator({ state }: StatusIndicatorProps) {
-  if (state === "idle") {
-    return (
-      <p className="text-sm text-zinc-500 select-none tracking-wide">
-        Hold <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 text-xs font-mono border border-zinc-700">space</kbd> to speak
-      </p>
-    );
-  }
+const LABEL: Record<string, string> = {
+  idle:      "STANDBY",
+  listening: "LISTENING",
+  thinking:  "PROCESSING",
+  speaking:  "RESPONDING",
+};
 
-  if (state === "listening") {
-    return (
-      <div className="flex items-center gap-2">
-        {/* Pulsing red dot */}
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
-        </span>
-        <span className="text-sm text-zinc-400 tracking-wide select-none">
-          Listening...
-        </span>
-      </div>
-    );
-  }
+export function StatusIndicator({ state, handsFreeEnabled }: StatusIndicatorProps) {
+  const dotColor = () => {
+    if (state === "listening") return "#e74c3c";
+    if (state === "speaking")  return "var(--gold)";
+    if (state === "thinking")  return "#5b8dd9";
+    if (handsFreeEnabled)      return "rgba(52,211,153,0.9)";
+    return "var(--text3)";
+  };
 
-  if (state === "thinking") {
-    return (
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-zinc-400 tracking-wide select-none">
-          Thinking
-        </span>
-        <ThinkingDots />
-      </div>
-    );
-  }
+  const labelColor = () => {
+    if (state === "listening") return "#e74c3c";
+    if (state === "speaking")  return "var(--gold)";
+    if (state === "thinking")  return "#7baae8";
+    if (handsFreeEnabled)      return "rgba(52,211,153,0.9)";
+    return "var(--text3)";
+  };
 
-  if (state === "speaking") {
-    return (
-      <p className="text-sm text-zinc-400 tracking-wide select-none">
-        Speaking
-      </p>
-    );
-  }
+  const label = state === "idle" && handsFreeEnabled ? "ACTIVE" : LABEL[state] ?? "STANDBY";
+  const animated = state !== "idle" || handsFreeEnabled;
 
-  return null;
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "0.5rem",
+        height: "20px",
+      }}
+    >
+      {/* Status dot */}
+      <span
+        style={{
+          position: "relative",
+          display: "inline-flex",
+          width: "6px",
+          height: "6px",
+          flexShrink: 0,
+        }}
+      >
+        {animated && (
+          <span
+            style={{
+              position: "absolute",
+              inset: 0,
+              borderRadius: "50%",
+              background: dotColor(),
+              opacity: 0.5,
+              animation: "pulse-ring 1.6s ease-out infinite",
+            }}
+          />
+        )}
+        <span
+          style={{
+            position: "relative",
+            display: "inline-flex",
+            width: "6px",
+            height: "6px",
+            borderRadius: "50%",
+            background: dotColor(),
+          }}
+        />
+      </span>
+
+      {/* Label */}
+      <span
+        style={{
+          fontFamily: "'Space Mono', monospace",
+          fontSize: "0.62rem",
+          letterSpacing: "0.15em",
+          textTransform: "uppercase",
+          color: labelColor(),
+          userSelect: "none",
+        }}
+      >
+        {label}
+        {state === "thinking" && <ThinkingDots />}
+      </span>
+    </div>
+  );
 }
 
 function ThinkingDots() {
   return (
-    <span className="flex items-center gap-0.5" aria-label="thinking">
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "2px", marginLeft: "4px" }}>
       {[0, 1, 2].map((i) => (
         <span
           key={i}
-          className="inline-block w-1 h-1 rounded-full bg-zinc-400"
           style={{
+            display: "inline-block",
+            width: "3px",
+            height: "3px",
+            borderRadius: "50%",
+            background: "#7baae8",
             animation: `dot-bounce 1.2s ease-in-out ${i * 0.2}s infinite`,
           }}
         />

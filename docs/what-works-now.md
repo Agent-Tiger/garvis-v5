@@ -1,6 +1,6 @@
 # Garvis — Current State
 
-Last updated: 2026-03-20
+Last updated: 2026-03-21
 
 ---
 
@@ -13,12 +13,30 @@ Last updated: 2026-03-20
 - Interrupt: click mic while Garvis is speaking → stops immediately
 - Conversation history maintained in-memory per session
 
+### Hands-Free Mode
+- Toggle button activates VAD (Voice Activity Detection)
+- Web Audio API `AnalyserNode` + RMS energy calculation detects speech automatically
+- 4-layer noise rejection: duration, absolute floor, impulsive noise, ambient-relative
+- Self-trigger prevention: `canRecordRef` gate blocks recording during pipeline/TTS
+- Barge-in: speaking while Garvis talks interrupts and starts recording
+- VAD waveform visible during hands-free idle state
+
 ### Intent Classification
 Every voice request routes to one of:
 - `web_search` → Tavily + Exa in parallel → top 5 results injected into prompt
 - `financial_data` → Polygon.io (no key set — falls back to Gemini knowledge)
 - `document_qa` → Qdrant vector search over uploaded docs
+- `gmail_search` → Gmail REST API → top 5 emails fetched with full body
+- `gmail_send` → draft read-back flow (user confirms before send)
 - `general_conversation` → pure Gemini, no retrieval
+
+### Gmail Integration
+- OAuth flow: Settings → Connect Gmail → Google consent → redirects back
+- Tokens stored in Supabase `user_oauth_tokens` with auto-refresh
+- Searches use entities as Gmail query terms; falls back to `in:inbox` for recency requests
+- Full email body fetched and decoded (text/plain preferred, HTML stripped as fallback)
+- Disconnect: revokes Google token + deletes from Supabase
+- Settings page shows connected/not-connected state with connect/disconnect buttons
 
 ### Web Search
 - Tavily + Exa run in parallel, results deduplicated and ranked
@@ -42,19 +60,19 @@ Every voice request routes to one of:
 - Recalled semantically at start of each turn, injected into system prompt
 
 ### Supabase Schema
-- `user_memories`, `user_plans`, `sessions` tables created
+- `user_memories`, `user_plans`, `sessions`, `user_oauth_tokens` tables created
 - `match_user_memories` RPC function for pgvector cosine search
 - `increment_voice_seconds` atomic RPC
-- Migrations applied: 001, 002, 003
+- Migrations applied: 001, 002, 003, 004
 
 ### Document Upload UI
 - Drag-and-drop at `/documents`
 - Shows upload progress states (uploading → processing → done)
-- Doc list with chunk count and upload date
 
 ### Settings + Billing UI
 - Live usage stats (voice minutes, doc count) with progress bars
 - Upgrade to Pro button (Stripe checkout wired, webhook placeholder)
+- Gmail connection section with connected/not-connected state
 
 ---
 
@@ -62,9 +80,6 @@ Every voice request routes to one of:
 
 ### Financial Data
 - `POLYGON_API_KEY` not set → financial intent answers from Gemini training data only (no live prices)
-
-### Document RAG
-- Requires `OPENAI_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY` — confirm these are set in `backend/.env`
 
 ### Conversation History on Refresh
 - `historyRef` lives in React state — lost on page refresh
@@ -79,9 +94,12 @@ Every voice request routes to one of:
 - Webhook URL currently a placeholder — not receiving events
 - For local dev: `stripe listen --forward-to localhost:8000/api/billing/webhook`
 
+### Gmail Send
+- Draft read-back is implemented; actual send (`gmail_confirm_send`) is not yet wired to a confirmation intent
+- Garvis can read the draft but can't yet send after "yes, send it"
+
 ### Deployment
 - Not deployed yet — running locally only
-- Railway config (`railway.toml`) and Vercel config (`vercel.json`) exist but untested
 
 ---
 
@@ -89,6 +107,8 @@ Every voice request routes to one of:
 
 - **Port 8000 stuck:** `Get-Process python* | Stop-Process -Force` in PowerShell, then restart uvicorn
 - **Frontend hot reload:** Next.js auto-reloads; backend uses `--reload-dir app` to avoid watching `.venv`
-- **user_id for guests:** Generated from `localStorage.getItem('garvis_user_id')`. Clearing browser storage resets identity and loses all memories
+- **user_id identity:** Always localStorage UUID (`garvis_user_id`). Clearing browser storage resets all identity and loses all memories, Gmail connection, and docs. See `lessons-learned.md`.
+- **SUPABASE_KEY must be service_role key** — anon key causes 401 RLS errors on server-side writes
+- **Backend .env changes** require full uvicorn restart — `--reload-dir app` doesn't watch .env
 - **Migration:** Run only once per environment. Safe to re-run (IF NOT EXISTS guards).
 - **Python version:** Must be 3.11 exactly. `py -3.11` on Windows.

@@ -10,60 +10,80 @@ interface TranscriptPanelProps {
 export function TranscriptPanel({ transcript }: TranscriptPanelProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Auto-scroll to bottom whenever new entries arrive
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [transcript]);
 
   if (transcript.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center overflow-y-auto">
-        <p className="text-zinc-700 text-sm select-none">
-          Your conversation will appear here
-        </p>
+      <div
+        className="flex-1 flex items-center justify-center"
+        style={{ color: "var(--text3)", fontFamily: "'Space Mono', monospace", fontSize: "0.65rem", letterSpacing: "0.1em" }}
+      >
+        NO ENTRIES
       </div>
     );
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 scrollbar-thin scrollbar-thumb-zinc-800">
-      {transcript.map((entry) => (
-        <MessageBubble key={entry.id} entry={entry} />
-      ))}
-      <div ref={bottomRef} />
+    <div
+      className="flex-1 overflow-y-auto scrollbar-thin"
+      style={{ padding: "1.5rem 1.5rem 2rem" }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+        {transcript.map((entry) => (
+          <MessageRow key={entry.id} entry={entry} />
+        ))}
+        <div ref={bottomRef} />
+      </div>
     </div>
   );
 }
 
-interface MessageBubbleProps {
-  entry: TranscriptEntry;
-}
-
-function MessageBubble({ entry }: MessageBubbleProps) {
+function MessageRow({ entry }: { entry: TranscriptEntry }) {
   const isUser = entry.role === "user";
-
-  const timeString = entry.timestamp.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const time   = entry.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   return (
     <div
-      className={`flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
+      className="animate-fade-in"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: isUser ? "flex-end" : "flex-start",
+        gap: "0.25rem",
+      }}
     >
+      {/* Role label */}
+      <span
+        style={{
+          fontFamily: "'Space Mono', monospace",
+          fontSize: "0.55rem",
+          letterSpacing: "0.14em",
+          textTransform: "uppercase",
+          color: isUser ? "var(--text3)" : "var(--gold-dim)",
+        }}
+      >
+        {isUser ? "YOU" : "GARVIS"} · {time}
+      </span>
+
+      {/* Message bubble */}
       <div
-        className={[
-          "max-w-[75%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed",
-          isUser
-            ? "bg-zinc-700 text-zinc-100 rounded-br-sm"
-            : "bg-zinc-800 text-zinc-200 rounded-bl-sm",
-        ].join(" ")}
+        style={{
+          maxWidth: "78%",
+          padding: "0.75rem 1rem",
+          background: isUser ? "var(--surface2)" : "var(--surface)",
+          border: `1px solid ${isUser ? "var(--border2)" : "var(--border)"}`,
+          borderRadius: "var(--radius)",
+          color: isUser ? "var(--text)" : "var(--text)",
+          fontFamily: "'Inter', sans-serif",
+          fontSize: "0.85rem",
+          lineHeight: 1.6,
+          letterSpacing: "0.01em",
+        }}
       >
         {entry.text}
       </div>
-      <span className="text-xs text-zinc-600 px-1 select-none">
-        {timeString}
-      </span>
     </div>
   );
 }

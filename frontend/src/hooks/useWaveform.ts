@@ -28,10 +28,9 @@ export function useWaveform(
     const currentAnalyser = analyserRef.current;
 
     if (!currentAnalyser || !isActiveRef.current) {
-      // Draw a flat centre line when inactive
       ctx.beginPath();
-      ctx.strokeStyle = "rgba(113, 113, 122, 0.4)"; // zinc-500 at low opacity
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(107, 93, 43, 0.35)"; // gold-dim flat line
+      ctx.lineWidth = 1;
       ctx.moveTo(0, height / 2);
       ctx.lineTo(width, height / 2);
       ctx.stroke();
@@ -43,7 +42,7 @@ export function useWaveform(
     currentAnalyser.getByteTimeDomainData(dataArray);
 
     ctx.beginPath();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.strokeStyle = "rgba(181, 159, 74, 0.9)"; // gold active
     ctx.lineWidth = 1.5;
     ctx.lineJoin = "round";
 

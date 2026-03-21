@@ -111,6 +111,27 @@ Atomic: tries `UPDATE user_plans SET voice_seconds_used = voice_seconds_used + p
 | `001_initial.sql` | pgvector extension, `user_memories`, `user_plans`, `sessions` tables + IVFFlat index + `match_user_memories` RPC |
 | `002_add_doc_count.sql` | Adds `doc_count` and `doc_limit` columns to `user_plans` |
 | `003_usage_rpc.sql` | `increment_voice_seconds` RPC + `stripe_customer_id` index |
+| `004_gmail_tokens.sql` | `user_oauth_tokens` table with RLS |
+
+### `user_oauth_tokens`
+
+Per-user OAuth tokens for connected third-party accounts (currently Gmail).
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | auto-generated |
+| `user_id` | TEXT | localStorage UUID (matches voice pipeline identity) |
+| `provider` | TEXT | `'gmail'` |
+| `access_token` | TEXT | short-lived (1hr), auto-refreshed before use |
+| `refresh_token` | TEXT | long-lived, used to get new access tokens |
+| `expires_at` | TIMESTAMPTZ | refreshed when within 60s of expiry |
+| `created_at` | TIMESTAMPTZ | auto |
+| `updated_at` | TIMESTAMPTZ | updated on each refresh |
+
+**Unique constraint:** `(user_id, provider)` — one token row per user per provider.
+**RLS:** Enabled. Backend uses service_role key (bypasses RLS). Direct client access blocked.
+
+> ⚠️ `user_id` here is the localStorage UUID, not Supabase `auth.uid()`. The RLS policy exists for defence-in-depth but the primary protection is server-side-only access.
 
 ---
 

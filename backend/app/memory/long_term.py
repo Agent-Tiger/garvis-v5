@@ -96,10 +96,11 @@ class LongTermMemory:
         except Exception as exc:
             logger.warning("LongTermMemory.store_memory: upsert failed — %s", exc)
 
-    async def recall(self, query: str, limit: int = 5) -> list[str]:
+    async def recall(self, query: str, limit: int = 5, min_similarity: float = 0.75) -> list[str]:
         """Recall memories semantically similar to the query.
 
         Uses pgvector cosine distance via a raw SQL RPC call.
+        Filters out results with similarity below min_similarity.
         Returns a list of content strings.
         """
         if not self._is_ready() or not query.strip():
@@ -128,10 +129,17 @@ class LongTermMemory:
                 ).execute()
             )
             rows = response.data or []
-            return [r["content"] for r in rows if r.get("content")]
+            # Filter by minimum similarity threshold
+            filtered = [
+                r["content"]
+                for r in rows
+                if r.get("content") and r.get("similarity", 0) >= min_similarity
+            ]
+            return filtered
         except Exception:
             # Fallback: table query — note ORDER BY vector <=> is not natively supported
             # without pgvector extension enabled; this is best-effort
+            # No similarity scores available here, so return as-is without filtering
             try:
                 response = await (
                     client.table("user_memories")
@@ -155,7 +163,7 @@ class LongTermMemory:
         if not memories:
             return ""
 
-        lines = ["Things I know about you:"]
+        lines = ["Background context about this user — use naturally when relevant, don't recite:"]
         for memory in memories:
             lines.append(f"- {memory}")
         return "\n".join(lines)

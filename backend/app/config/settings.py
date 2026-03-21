@@ -21,6 +21,28 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: Optional[str] = None
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
     POLYGON_API_KEY: Optional[str] = None
+    ELEVENLABS_API_KEY: Optional[str] = None
+
+    # Gmail OAuth
+    GMAIL_CLIENT_ID: Optional[str] = None
+    GMAIL_CLIENT_SECRET: Optional[str] = None
+    GMAIL_REDIRECT_URI: Optional[str] = None      # e.g. http://localhost:8000/api/gmail/callback
+    GMAIL_STATE_SECRET: Optional[str] = None      # HMAC key for OAuth state param
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # Google Calendar OAuth (shares Google client with Gmail, different scopes)
+    CALENDAR_REDIRECT_URI: Optional[str] = None   # e.g. http://localhost:8000/api/calendar/callback
+
+    # Notion OAuth
+    NOTION_CLIENT_ID: Optional[str] = None
+    NOTION_CLIENT_SECRET: Optional[str] = None
+    NOTION_REDIRECT_URI: Optional[str] = None     # e.g. http://localhost:8000/api/notion/callback
+
+    # Slack OAuth
+    SLACK_CLIENT_ID: Optional[str] = None
+    SLACK_CLIENT_SECRET: Optional[str] = None
+    SLACK_REDIRECT_URI: Optional[str] = None      # e.g. http://localhost:8000/api/slack/callback
+    SLACK_SIGNING_SECRET: Optional[str] = None
 
     class Config:
         env_file = ".env"

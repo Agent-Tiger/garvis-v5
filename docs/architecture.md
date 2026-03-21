@@ -4,7 +4,7 @@
 
 Voice-first AI learning companion. User speaks → Garvis responds with voice. HTTP POST + SSE streaming (not WebSocket — Windows incompatibility).
 
-**Stack:** Deepgram (STT) → Gemini 2.5 Flash (LLM) → Cartesia (TTS) | FastAPI backend, Next.js frontend, Supabase (auth + DB), Qdrant (vectors), Upstash Redis (session cache).
+**Stack:** Deepgram (STT) → Gemini 2.5 Flash (LLM) → Cartesia (TTS) | FastAPI backend, Next.js frontend, Supabase (auth + DB + OAuth tokens), Qdrant (vectors), Upstash Redis (session cache).
 
 ---
 
@@ -40,6 +40,8 @@ Browser                                     Backend (FastAPI :8000)
                                                web_search   → Tavily + Exa (parallel)
                                                financial    → Polygon.io REST
                                                document_qa  → Qdrant vector search
+                                               gmail_search → Gmail REST API (format=full)
+                                               gmail_send   → draft read-back (confirm first)
                                                general      → skip
 
                                             7. Gemini 2.5 Flash
@@ -94,9 +96,11 @@ SSE streaming shows transcript at ~700ms and text at ~2s — perceived latency i
 ## User Identity & Auth
 
 - **Auth:** Supabase Auth (Google OAuth + email/password)
-- **user_id:** Supabase `user.id` (UUID), sent as `x-user-id` header or `user_id` form field
-- **Namespacing:** user_id scopes Qdrant documents, Supabase memories, Redis sessions, usage plans
-- **Fallback:** If user is not authenticated, localStorage UUID is used (guest mode)
+- **user_id:** Always the localStorage UUID from `getUserId()` in `useVoiceSession`. This is the canonical identity for all backend operations (Qdrant, Redis, Supabase memories, Gmail tokens, billing). Supabase `user.id` is only used for Supabase Auth itself.
+- **Namespacing:** user_id scopes Qdrant documents, Supabase memories, Redis sessions, usage plans, OAuth tokens
+- **Guest mode:** If not authenticated, localStorage UUID is auto-generated on first load and persists across sessions
+
+> ⚠️ Critical: any new feature that stores data per-user must use the localStorage UUID, not Supabase `user.id`. See `lessons-learned.md`.
 
 ---
 

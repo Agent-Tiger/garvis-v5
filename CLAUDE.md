@@ -30,6 +30,7 @@ Backend: Deepgram REST → [intent + memory in parallel] → tool dispatch → G
 | `docs/database.md` | Supabase schema, Qdrant, Redis, auth setup |
 | `docs/api-keys.md` | All API keys, which phase they unlock, status |
 | `docs/what-works-now.md` | Current working state + known issues |
+| `docs/lessons-learned.md` | Bugs fixed, root causes, rules to avoid repeating them |
 
 ## Run Commands (Windows)
 
@@ -69,4 +70,10 @@ See `docs/api-keys.md`. All keys set except `POLYGON_API_KEY` (financial data �
 
 ## Garvis Personality (use exactly)
 
-Plain conversational English only. No markdown. No bullet points. No headers. Under 80 words by default unless asked to go deeper. Never open with filler phrases. One concrete analogy before going abstract. Acknowledge conversational cues naturally ("right", "exactly", "yeah"). Recognize "wait", "huh", "explain that again" as conversational turns, not commands. Synthesize sources naturally — never say "according to source 1". End conversationally.
+No markdown. No lists. 1–3 sentences by default. No preamble — start with the answer. Hard-banned: "Great question", "Certainly", "Of course", "Absolutely", "Sure!", "I'd be happy to", "As an AI". Use contractions. Acknowledge venting before advice. No trailing questions. Synthesize sources without attribution. Today's date injected dynamically.
+
+## Critical Rules
+
+- **user_id is always the localStorage UUID** from `getUserId()` in `useVoiceSession`. Never use Supabase `user.id` for backend data storage. See `docs/lessons-learned.md`.
+- **SUPABASE_KEY must be the service_role key** — anon key causes RLS 401 errors on all server-side writes.
+- **Gmail queries use entities only** — never pass `rephrased_queries` to Gmail API.

@@ -12,7 +12,8 @@ All backend keys live in `backend/.env`. Frontend keys in `frontend/.env.local`.
 |-----|---------|---------|
 | `DEEPGRAM_API_KEY` | Deepgram | STT via REST (`nova-2` model) |
 | `GEMINI_API_KEY` | Google AI | LLM responses, intent classification, memory extraction |
-| `CARTESIA_API_KEY` | Cartesia | TTS (`sonic-english`, voice `a0e99841-...`) |
+| `CARTESIA_API_KEY` | Cartesia | TTS (`sonic-2`, streaming SSE, default provider) |
+| `ELEVENLABS_API_KEY` | ElevenLabs | TTS (`eleven_flash_v2_5`, streaming PCM, optional) |
 
 ### Phase 2 — Web Search
 
@@ -52,7 +53,21 @@ Supabase memory also requires `OPENAI_API_KEY` (for embedding recall queries).
 
 **Status: NOT SET.** Without it, financial questions use Gemini's training data (no live prices).
 
-### Phase 6 — Billing
+### Phase 6 — Gmail Integration
+
+| Key | Service | Purpose |
+|-----|---------|---------|
+| `GMAIL_CLIENT_ID` | Google Cloud Console | OAuth client ID |
+| `GMAIL_CLIENT_SECRET` | Google Cloud Console | OAuth client secret (keep server-side only) |
+| `GMAIL_REDIRECT_URI` | — | `http://localhost:8000/api/gmail/callback` (dev) |
+| `GMAIL_STATE_SECRET` | — | Any random string. HMAC key for OAuth CSRF protection |
+| `FRONTEND_URL` | — | `http://localhost:3000` (dev). Used in OAuth redirect |
+
+**Setup:** Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client ID (Web). Enable Gmail API. Add `http://localhost:8000/api/gmail/callback` to authorized redirect URIs. Add test users in OAuth consent screen while in testing mode.
+
+**Scopes requested:** `gmail.readonly`, `gmail.send`
+
+### Phase 7 — Billing
 
 | Key | Service | Purpose |
 |-----|---------|---------|

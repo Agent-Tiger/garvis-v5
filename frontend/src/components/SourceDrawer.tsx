@@ -28,68 +28,66 @@ export function SourceDrawer({
 
       {/* Drawer panel */}
       <div
-        className={`fixed right-0 top-0 z-50 h-full w-[380px] bg-zinc-900 border-l border-zinc-800 flex flex-col transition-transform duration-300 ease-in-out ${
-          isOpen ? "translate-x-0" : "translate-x-full"
-        }`}
+        style={{
+          position: "fixed",
+          right: 0,
+          top: 0,
+          zIndex: 50,
+          height: "100%",
+          width: "360px",
+          background: "var(--surface)",
+          borderLeft: "1px solid var(--border)",
+          display: "flex",
+          flexDirection: "column",
+          transform: isOpen ? "translateX(0)" : "translateX(100%)",
+          transition: "transform 0.3s cubic-bezier(0.4,0,0.2,1)",
+        }}
         role="dialog"
         aria-label="Sources"
         aria-modal="true"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 shrink-0">
-          <div>
-            <h2 className="text-base font-semibold text-white">Sources</h2>
-            {intent && (
-              <p className="text-xs text-zinc-500 mt-0.5 truncate max-w-[280px]">
-                {intent}
-              </p>
-            )}
-          </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "1rem 1.25rem",
+            borderBottom: "1px solid var(--border)",
+            flexShrink: 0,
+          }}
+        >
+          <span className="label-gold">Sources</span>
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-white transition-colors p-1 rounded-md hover:bg-zinc-800"
-            aria-label="Close sources panel"
+            className="label"
+            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text3)" }}
+            aria-label="Close"
           >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 18 18"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              aria-hidden="true"
-            >
-              <path
-                d="M4 4L14 14M14 4L4 14"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
+            ✕
           </button>
         </div>
 
         {/* Citation list */}
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex-1 overflow-y-auto scrollbar-thin" style={{ padding: "1rem 1.25rem" }}>
           {citations.length === 0 ? (
-            <p className="text-zinc-500 text-sm text-center mt-8">
-              No sources used
-            </p>
+            <p className="label" style={{ textAlign: "center", marginTop: "2rem" }}>No sources</p>
           ) : (
-            <ul className="space-y-2">
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "0.75rem" }}>
               {citations.map((citation, index) => (
                 <li key={index}>
-                  <div className="bg-zinc-800 rounded-lg p-3">
-                    <p className="text-white text-sm font-medium truncate mb-1">
+                  <div className="card" style={{ padding: "0.875rem" }}>
+                    <p style={{ color: "var(--text)", fontSize: "0.8rem", fontWeight: 500, margin: "0 0 0.25rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {citation.title}
                     </p>
-                    <p className="text-zinc-400 text-xs line-clamp-2 mb-2">
+                    <p style={{ color: "var(--text2)", fontSize: "0.75rem", lineHeight: 1.5, margin: "0 0 0.5rem", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                       {citation.snippet}
                     </p>
                     <a
                       href={citation.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-zinc-500 text-xs hover:text-zinc-300 transition-colors truncate block"
+                      style={{ color: "var(--gold-dim)", fontSize: "0.7rem", fontFamily: "'Space Mono', monospace", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textDecoration: "none" }}
                     >
                       {citation.url}
                     </a>

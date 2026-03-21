@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, voice, documents, billing
+from app.api.routes import health, voice, documents, billing, gmail, calendar, notion, slack
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,6 +27,10 @@ app.include_router(voice.router)                   # POST /api/voice
 app.include_router(health.router, prefix="/api")   # GET /api/health
 app.include_router(documents.router)               # POST /api/documents/upload
 app.include_router(billing.router)                 # POST /api/billing/checkout, GET /api/billing/plans
+app.include_router(gmail.router)                   # GET /api/gmail/auth, /callback, /status, DELETE /disconnect
+app.include_router(calendar.router)               # GET /api/calendar/*
+app.include_router(notion.router)                 # GET /api/notion/*
+app.include_router(slack.router)                  # GET /api/slack/*
 
 
 @app.on_event("startup")
