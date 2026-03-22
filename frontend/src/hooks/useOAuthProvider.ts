@@ -1,30 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { BACKEND_URL, getUserId } from "@/lib/utils";
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
+export type OAuthProvider = "gmail" | "calendar" | "notion" | "slack";
 
-function getUserId(): string {
-  if (typeof window === "undefined") return "guest";
-  const key = "garvis_user_id";
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(key, id);
-  }
-  return id;
-}
-
-interface NotionAuthState {
-  notionConnected: boolean;
+export interface OAuthProviderState {
+  connected: boolean;
   loading: boolean;
   error: string | null;
-  connectNotion: () => Promise<void>;
-  disconnectNotion: () => Promise<void>;
+  connect: () => Promise<void>;
+  disconnect: () => Promise<void>;
 }
 
-export function useNotionAuth(): NotionAuthState {
-  const [notionConnected, setNotionConnected] = useState(false);
+export function useOAuthProvider(provider: OAuthProvider): OAuthProviderState {
+  const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,26 +23,26 @@ export function useNotionAuth(): NotionAuthState {
   useEffect(() => {
     async function checkStatus() {
       try {
-        const res = await fetch(`${BACKEND_URL}/api/notion/status`, {
+        const res = await fetch(`${BACKEND_URL}/api/${provider}/status`, {
           headers: { "x-user-id": userId },
         });
         if (res.ok) {
           const data = await res.json();
-          setNotionConnected(data.connected ?? false);
+          setConnected(data.connected ?? false);
         }
       } catch {
-        // silent — Notion just shows as not connected
+        // silent — shows as not connected
       } finally {
         setLoading(false);
       }
     }
     checkStatus();
-  }, [userId]);
+  }, [provider, userId]);
 
-  const connectNotion = useCallback(async () => {
+  const connect = useCallback(async () => {
     setError(null);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/notion/auth`, {
+      const res = await fetch(`${BACKEND_URL}/api/${provider}/auth`, {
         headers: { "x-user-id": userId },
       });
       if (!res.ok) {
@@ -68,23 +58,23 @@ export function useNotionAuth(): NotionAuthState {
       window.location.href = auth_url;
     } catch (err) {
       setError("Could not reach the backend. Is it running?");
-      console.error("connectNotion:", err);
+      console.error(`connect ${provider}:`, err);
     }
-  }, [userId]);
+  }, [provider, userId]);
 
-  const disconnectNotion = useCallback(async () => {
+  const disconnect = useCallback(async () => {
     setError(null);
     try {
-      await fetch(`${BACKEND_URL}/api/notion/disconnect`, {
+      await fetch(`${BACKEND_URL}/api/${provider}/disconnect`, {
         method: "DELETE",
         headers: { "x-user-id": userId },
       });
-      setNotionConnected(false);
+      setConnected(false);
     } catch (err) {
       setError("Disconnect failed. Try again.");
-      console.error("disconnectNotion:", err);
+      console.error(`disconnect ${provider}:`, err);
     }
-  }, [userId]);
+  }, [provider, userId]);
 
-  return { notionConnected, loading, error, connectNotion, disconnectNotion };
+  return { connected, loading, error, connect, disconnect };
 }

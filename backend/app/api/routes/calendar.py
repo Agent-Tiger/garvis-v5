@@ -6,8 +6,6 @@ GET    /api/calendar/status      → returns { connected: bool }
 DELETE /api/calendar/disconnect  → removes stored tokens
 """
 
-import hashlib
-import hmac
 import logging
 from urllib.parse import urlencode
 
@@ -16,6 +14,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
+from app.services.oauth_helpers import sign_state, verify_state
 from app.services.oauth_token_manager import get_token_manager
 
 logger = logging.getLogger(__name__)
@@ -30,27 +29,6 @@ _SCOPES = (
 )
 
 
-# ── CSRF state helpers ────────────────────────────────────────────────────────
-
-def _sign_state(user_id: str) -> str:
-    """Return HMAC-signed state param: user_id|signature"""
-    secret = (settings.GMAIL_STATE_SECRET or "dev-secret").encode()
-    sig = hmac.new(secret, user_id.encode(), hashlib.sha256).hexdigest()
-    return f"{user_id}|{sig}"
-
-
-def _verify_state(state: str) -> str:
-    """Verify state param and return user_id, or raise on tamper."""
-    try:
-        user_id, sig = state.split("|", 1)
-    except ValueError:
-        raise HTTPException(400, "Invalid state param")
-    expected = _sign_state(user_id)
-    if not hmac.compare_digest(state, expected):
-        raise HTTPException(400, "State signature mismatch — possible CSRF")
-    return user_id
-
-
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.get("/auth")
@@ -59,7 +37,7 @@ async def calendar_auth(x_user_id: str = Header(..., alias="x-user-id")):
     if not settings.GMAIL_CLIENT_ID or not settings.CALENDAR_REDIRECT_URI:
         raise HTTPException(500, "Calendar OAuth not configured")
 
-    state = _sign_state(x_user_id)
+    state = sign_state(x_user_id)
     params = {
         "client_id": settings.GMAIL_CLIENT_ID,
         "redirect_uri": settings.CALENDAR_REDIRECT_URI,
@@ -86,7 +64,7 @@ async def calendar_callback(
         return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason={error}")
 
     try:
-        user_id = _verify_state(state)
+        user_id = verify_state(state)
     except HTTPException:
         return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason=csrf")
 

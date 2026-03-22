@@ -3,13 +3,10 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { useGmailAuth } from "@/hooks/useGmailAuth";
-import { useCalendarAuth } from "@/hooks/useCalendarAuth";
-import { useNotionAuth } from "@/hooks/useNotionAuth";
-import { useSlackAuth } from "@/hooks/useSlackAuth";
+import { useOAuthProvider, type OAuthProvider } from "@/hooks/useOAuthProvider";
+import { BACKEND_URL, getUserId } from "@/lib/utils";
 
-const BACKEND_URL   = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
-const PRO_PRICE_ID  = process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID ?? "";
+const PRO_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID ?? "";
 
 interface UsageData {
   plan: string;
@@ -65,6 +62,114 @@ function UsageBar({ used, limit }: { used: number; limit: number }) {
   );
 }
 
+interface OAuthSectionProps {
+  provider: OAuthProvider;
+  label: string;
+  connectLabel: string;
+  description: string;
+  redirectParam: string | null;
+}
+
+function OAuthSection({ provider, label, connectLabel, description, redirectParam }: OAuthSectionProps) {
+  const { connected, loading, error, connect, disconnect } = useOAuthProvider(provider);
+  const isConnected = connected || redirectParam === "connected";
+
+  return (
+    <div className="card">
+      <SectionLabel>{label}</SectionLabel>
+
+      {redirectParam === "connected" && (
+        <p style={{ fontSize: "0.75rem", color: "rgba(52,211,153,0.9)", marginBottom: "0.75rem" }}>
+          {label} connected successfully.
+        </p>
+      )}
+      {redirectParam === "error" && (
+        <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
+          Could not connect {label}. Please try again.
+        </p>
+      )}
+      {error && (
+        <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
+          {error}
+        </p>
+      )}
+
+      {loading ? (
+        <p style={{ fontSize: "0.8rem", color: "var(--text3)" }}>Checking…</p>
+      ) : isConnected ? (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span
+              style={{
+                display: "inline-block",
+                width: "6px",
+                height: "6px",
+                borderRadius: "50%",
+                background: "rgba(52,211,153,0.9)",
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: "0.875rem", color: "var(--text)" }}>Connected</span>
+          </div>
+          <button
+            onClick={disconnect}
+            style={{
+              padding: "0.375rem 0.75rem",
+              background: "transparent",
+              border: "1px solid var(--border2)",
+              borderRadius: "var(--radius)",
+              fontFamily: "'Space Mono', monospace",
+              fontSize: "0.6rem",
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              color: "var(--text3)",
+              cursor: "pointer",
+            }}
+          >
+            Disconnect
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span
+              style={{
+                display: "inline-block",
+                width: "6px",
+                height: "6px",
+                borderRadius: "50%",
+                background: "var(--border2)",
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: "0.875rem", color: "var(--text2)" }}>Not connected</span>
+          </div>
+          <button
+            onClick={connect}
+            style={{
+              padding: "0.375rem 0.75rem",
+              background: "transparent",
+              border: "1px solid var(--gold-dim)",
+              borderRadius: "var(--radius)",
+              fontFamily: "'Space Mono', monospace",
+              fontSize: "0.6rem",
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              color: "var(--gold)",
+              cursor: "pointer",
+            }}
+          >
+            {connectLabel}
+          </button>
+        </div>
+      )}
+      <p style={{ marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text3)" }}>
+        {description}
+      </p>
+    </div>
+  );
+}
+
 /* ── Page ───────────────────────────────────────────────── */
 
 function SettingsContent() {
@@ -75,21 +180,10 @@ function SettingsContent() {
   const [usage,        setUsage]        = useState<UsageData | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
 
-  const { gmailConnected, loading: gmailLoading, error: gmailError, connectGmail, disconnectGmail } = useGmailAuth();
-  const { calendarConnected, loading: calendarLoading, error: calendarError, connectCalendar, disconnectCalendar } = useCalendarAuth();
-  const { notionConnected, loading: notionLoading, error: notionError, connectNotion, disconnectNotion } = useNotionAuth();
-  const { slackConnected, loading: slackLoading, error: slackError, connectSlack, disconnectSlack } = useSlackAuth();
-
-  // Show banner after OAuth redirect
-  const gmailParam    = searchParams?.get("gmail");
-  const calendarParam = searchParams?.get("calendar");
-  const notionParam   = searchParams?.get("notion");
-  const slackParam    = searchParams?.get("slack");
-
   useEffect(() => {
     async function fetchUsage() {
       try {
-        const userId = user?.id ?? (localStorage.getItem("garvis_user_id") ?? "anonymous");
+        const userId = getUserId();
         const res = await fetch(`${BACKEND_URL}/api/billing/usage`, {
           headers: { "x-user-id": userId },
         });
@@ -98,7 +192,7 @@ function SettingsContent() {
       finally { setUsageLoading(false); }
     }
     fetchUsage();
-  }, [user?.id]);
+  }, []);
 
   async function handleUpgrade() {
     if (!PRO_PRICE_ID) { setError("Billing not configured."); return; }
@@ -252,34 +346,19 @@ function SettingsContent() {
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                   <span className="label">Voice</span>
-                  <span
-                    style={{
-                      fontFamily: "'Space Mono', monospace",
-                      fontSize: "0.62rem",
-                      color: "var(--text2)",
-                    }}
-                  >
+                  <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.62rem", color: "var(--text2)" }}>
                     {Math.round(usage.voice_seconds_used / 60)} /{" "}
                     {Math.round(usage.voice_seconds_limit / 60)} min
                     {isPro ? " · month" : " · today"}
                   </span>
                 </div>
-                <UsageBar
-                  used={usage.voice_seconds_used}
-                  limit={usage.voice_seconds_limit}
-                />
+                <UsageBar used={usage.voice_seconds_used} limit={usage.voice_seconds_limit} />
               </div>
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                   <span className="label">Documents</span>
-                  <span
-                    style={{
-                      fontFamily: "'Space Mono', monospace",
-                      fontSize: "0.62rem",
-                      color: "var(--text2)",
-                    }}
-                  >
+                  <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.62rem", color: "var(--text2)" }}>
                     {usage.doc_count} / {usage.doc_limit} uploaded
                   </span>
                 </div>
@@ -295,301 +374,35 @@ function SettingsContent() {
           )}
         </div>
 
-        {/* ── Gmail ── */}
-        <div className="card">
-          <SectionLabel>Gmail</SectionLabel>
-
-          {gmailParam === "connected" && (
-            <p style={{ fontSize: "0.75rem", color: "rgba(52,211,153,0.9)", marginBottom: "0.75rem" }}>
-              Gmail connected successfully.
-            </p>
-          )}
-          {gmailParam === "error" && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              Could not connect Gmail. Please try again.
-            </p>
-          )}
-          {gmailError && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              {gmailError}
-            </p>
-          )}
-
-          {gmailLoading ? (
-            <p style={{ fontSize: "0.8rem", color: "var(--text3)" }}>Checking…</p>
-          ) : (gmailConnected || gmailParam === "connected") ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: "6px",
-                    height: "6px",
-                    borderRadius: "50%",
-                    background: "rgba(52,211,153,0.9)",
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ fontSize: "0.875rem", color: "var(--text)" }}>Connected</span>
-              </div>
-              <button
-                onClick={disconnectGmail}
-                style={{
-                  padding: "0.375rem 0.75rem",
-                  background: "transparent",
-                  border: "1px solid var(--border2)",
-                  borderRadius: "var(--radius)",
-                  fontFamily: "'Space Mono', monospace",
-                  fontSize: "0.6rem",
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: "var(--text3)",
-                  cursor: "pointer",
-                }}
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: "6px",
-                    height: "6px",
-                    borderRadius: "50%",
-                    background: "var(--border2)",
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ fontSize: "0.875rem", color: "var(--text2)" }}>Not connected</span>
-              </div>
-              <button
-                onClick={connectGmail}
-                style={{
-                  padding: "0.375rem 0.75rem",
-                  background: "transparent",
-                  border: "1px solid var(--gold-dim)",
-                  borderRadius: "var(--radius)",
-                  fontFamily: "'Space Mono', monospace",
-                  fontSize: "0.6rem",
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: "var(--gold)",
-                  cursor: "pointer",
-                }}
-              >
-                Connect Gmail
-              </button>
-            </div>
-          )}
-          <p style={{ marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text3)" }}>
-            Let Garvis read and send emails on your behalf.
-          </p>
-        </div>
-
-        {/* ── Google Calendar ── */}
-        <div className="card">
-          <SectionLabel>Google Calendar</SectionLabel>
-
-          {calendarParam === "connected" && (
-            <p style={{ fontSize: "0.75rem", color: "rgba(52,211,153,0.9)", marginBottom: "0.75rem" }}>
-              Google Calendar connected successfully.
-            </p>
-          )}
-          {calendarParam === "error" && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              Could not connect Google Calendar. Please try again.
-            </p>
-          )}
-          {calendarError && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              {calendarError}
-            </p>
-          )}
-
-          {calendarLoading ? (
-            <p style={{ fontSize: "0.8rem", color: "var(--text3)" }}>Checking…</p>
-          ) : (calendarConnected || calendarParam === "connected") ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: "6px",
-                    height: "6px",
-                    borderRadius: "50%",
-                    background: "rgba(52,211,153,0.9)",
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ fontSize: "0.875rem", color: "var(--text)" }}>Connected</span>
-              </div>
-              <button
-                onClick={disconnectCalendar}
-                style={{
-                  padding: "0.375rem 0.75rem",
-                  background: "transparent",
-                  border: "1px solid var(--border2)",
-                  borderRadius: "var(--radius)",
-                  fontFamily: "'Space Mono', monospace",
-                  fontSize: "0.6rem",
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: "var(--text3)",
-                  cursor: "pointer",
-                }}
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: "6px",
-                    height: "6px",
-                    borderRadius: "50%",
-                    background: "var(--border2)",
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ fontSize: "0.875rem", color: "var(--text2)" }}>Not connected</span>
-              </div>
-              <button
-                onClick={connectCalendar}
-                style={{
-                  padding: "0.375rem 0.75rem",
-                  background: "transparent",
-                  border: "1px solid var(--gold-dim)",
-                  borderRadius: "var(--radius)",
-                  fontFamily: "'Space Mono', monospace",
-                  fontSize: "0.6rem",
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: "var(--gold)",
-                  cursor: "pointer",
-                }}
-              >
-                Connect Calendar
-              </button>
-            </div>
-          )}
-          <p style={{ marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text3)" }}>
-            Let Garvis read your schedule and create calendar events.
-          </p>
-        </div>
-
-        {/* ── Notion ── */}
-        <div className="card">
-          <SectionLabel>Notion</SectionLabel>
-
-          {notionParam === "connected" && (
-            <p style={{ fontSize: "0.75rem", color: "rgba(52,211,153,0.9)", marginBottom: "0.75rem" }}>
-              Notion connected successfully.
-            </p>
-          )}
-          {notionParam === "error" && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              Could not connect Notion. Please try again.
-            </p>
-          )}
-          {notionError && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              {notionError}
-            </p>
-          )}
-
-          {notionLoading ? (
-            <p style={{ fontSize: "0.8rem", color: "var(--text3)" }}>Checking…</p>
-          ) : (notionConnected || notionParam === "connected") ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "rgba(52,211,153,0.9)", flexShrink: 0 }} />
-                <span style={{ fontSize: "0.875rem", color: "var(--text)" }}>Connected</span>
-              </div>
-              <button
-                onClick={disconnectNotion}
-                style={{ padding: "0.375rem 0.75rem", background: "transparent", border: "1px solid var(--border2)", borderRadius: "var(--radius)", fontFamily: "'Space Mono', monospace", fontSize: "0.6rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--text3)", cursor: "pointer" }}
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "var(--border2)", flexShrink: 0 }} />
-                <span style={{ fontSize: "0.875rem", color: "var(--text2)" }}>Not connected</span>
-              </div>
-              <button
-                onClick={connectNotion}
-                style={{ padding: "0.375rem 0.75rem", background: "transparent", border: "1px solid var(--gold-dim)", borderRadius: "var(--radius)", fontFamily: "'Space Mono', monospace", fontSize: "0.6rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--gold)", cursor: "pointer" }}
-              >
-                Connect Notion
-              </button>
-            </div>
-          )}
-          <p style={{ marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text3)" }}>
-            Let Garvis search your Notion pages and databases.
-          </p>
-        </div>
-
-        {/* ── Slack ── */}
-        <div className="card">
-          <SectionLabel>Slack</SectionLabel>
-
-          {slackParam === "connected" && (
-            <p style={{ fontSize: "0.75rem", color: "rgba(52,211,153,0.9)", marginBottom: "0.75rem" }}>
-              Slack connected successfully.
-            </p>
-          )}
-          {slackParam === "error" && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              Could not connect Slack. Please try again.
-            </p>
-          )}
-          {slackError && (
-            <p style={{ fontSize: "0.75rem", color: "#e74c3c", marginBottom: "0.75rem" }}>
-              {slackError}
-            </p>
-          )}
-
-          {slackLoading ? (
-            <p style={{ fontSize: "0.8rem", color: "var(--text3)" }}>Checking…</p>
-          ) : (slackConnected || slackParam === "connected") ? (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "rgba(52,211,153,0.9)", flexShrink: 0 }} />
-                <span style={{ fontSize: "0.875rem", color: "var(--text)" }}>Connected</span>
-              </div>
-              <button
-                onClick={disconnectSlack}
-                style={{ padding: "0.375rem 0.75rem", background: "transparent", border: "1px solid var(--border2)", borderRadius: "var(--radius)", fontFamily: "'Space Mono', monospace", fontSize: "0.6rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--text3)", cursor: "pointer" }}
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ display: "inline-block", width: "6px", height: "6px", borderRadius: "50%", background: "var(--border2)", flexShrink: 0 }} />
-                <span style={{ fontSize: "0.875rem", color: "var(--text2)" }}>Not connected</span>
-              </div>
-              <button
-                onClick={connectSlack}
-                style={{ padding: "0.375rem 0.75rem", background: "transparent", border: "1px solid var(--gold-dim)", borderRadius: "var(--radius)", fontFamily: "'Space Mono', monospace", fontSize: "0.6rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--gold)", cursor: "pointer" }}
-              >
-                Connect Slack
-              </button>
-            </div>
-          )}
-          <p style={{ marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text3)" }}>
-            Let Garvis search your Slack messages and post to channels.
-          </p>
-        </div>
+        {/* ── Integrations ── */}
+        <OAuthSection
+          provider="gmail"
+          label="Gmail"
+          connectLabel="Connect Gmail"
+          description="Let Garvis read and send emails on your behalf."
+          redirectParam={searchParams?.get("gmail") ?? null}
+        />
+        <OAuthSection
+          provider="calendar"
+          label="Google Calendar"
+          connectLabel="Connect Calendar"
+          description="Let Garvis read your schedule and create calendar events."
+          redirectParam={searchParams?.get("calendar") ?? null}
+        />
+        <OAuthSection
+          provider="notion"
+          label="Notion"
+          connectLabel="Connect Notion"
+          description="Let Garvis search your Notion pages and databases."
+          redirectParam={searchParams?.get("notion") ?? null}
+        />
+        <OAuthSection
+          provider="slack"
+          label="Slack"
+          connectLabel="Connect Slack"
+          description="Let Garvis search your Slack messages and post to channels."
+          redirectParam={searchParams?.get("slack") ?? null}
+        />
 
         {/* ── Pricing tiers ── */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
@@ -604,36 +417,12 @@ function SettingsContent() {
             }}
           >
             <p className="label" style={{ marginBottom: "0.75rem" }}>Free</p>
-            <p
-              style={{
-                fontFamily: "'Instrument Serif', serif",
-                fontSize: "1.5rem",
-                color: "var(--text)",
-                margin: 0,
-              }}
-            >
+            <p style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.5rem", color: "var(--text)", margin: 0 }}>
               $0
             </p>
-            <ul
-              style={{
-                marginTop: "0.875rem",
-                padding: 0,
-                listStyle: "none",
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.375rem",
-              }}
-            >
+            <ul style={{ marginTop: "0.875rem", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "0.375rem" }}>
               {["20 min voice / day", "Web search"].map((f) => (
-                <li
-                  key={f}
-                  style={{
-                    fontFamily: "'Space Mono', monospace",
-                    fontSize: "0.62rem",
-                    color: "var(--text2)",
-                    letterSpacing: "0.04em",
-                  }}
-                >
+                <li key={f} style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.62rem", color: "var(--text2)", letterSpacing: "0.04em" }}>
                   — {f}
                 </li>
               ))}
@@ -670,52 +459,15 @@ function SettingsContent() {
               PRO
             </span>
             <p className="label-gold" style={{ marginBottom: "0.75rem" }}>Pro</p>
-            <p
-              style={{
-                fontFamily: "'Instrument Serif', serif",
-                fontSize: "1.5rem",
-                color: "var(--gold)",
-                margin: 0,
-              }}
-            >
+            <p style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.5rem", color: "var(--gold)", margin: 0 }}>
               $15
-              <span
-                style={{
-                  fontFamily: "'Inter', sans-serif",
-                  fontSize: "0.8rem",
-                  color: "var(--text2)",
-                  fontWeight: 400,
-                  marginLeft: "0.25rem",
-                }}
-              >
+              <span style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.8rem", color: "var(--text2)", fontWeight: 400, marginLeft: "0.25rem" }}>
                 / mo
               </span>
             </p>
-            <ul
-              style={{
-                marginTop: "0.875rem",
-                padding: 0,
-                listStyle: "none",
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.375rem",
-              }}
-            >
-              {[
-                "300 min voice / month",
-                "50 document uploads",
-                "Long-term memory",
-                "Financial data",
-              ].map((f) => (
-                <li
-                  key={f}
-                  style={{
-                    fontFamily: "'Space Mono', monospace",
-                    fontSize: "0.62rem",
-                    color: "var(--text2)",
-                    letterSpacing: "0.04em",
-                  }}
-                >
+            <ul style={{ marginTop: "0.875rem", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "0.375rem" }}>
+              {["300 min voice / month", "50 document uploads", "Long-term memory", "Financial data"].map((f) => (
+                <li key={f} style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.62rem", color: "var(--text2)", letterSpacing: "0.04em" }}>
                   — {f}
                 </li>
               ))}

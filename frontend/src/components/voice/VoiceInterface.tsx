@@ -19,7 +19,6 @@ export function VoiceInterface() {
     stopRecording,
     interrupt,
     micAnalyserNode,
-    ttsAnalyserNode,
     citations,
     ttsProvider,
     setTtsProvider,
@@ -35,8 +34,6 @@ export function VoiceInterface() {
 
   const activeAnalyser = isListening
     ? micAnalyserNode
-    : isSpeaking
-    ? ttsAnalyserNode
     : handsFreeEnabled
     ? vadAnalyserNode
     : null;
@@ -149,7 +146,6 @@ export function VoiceInterface() {
       {/* ── Sources drawer ────────────────────────────── */}
       <SourceDrawer
         citations={citations}
-        intent=""
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
       />

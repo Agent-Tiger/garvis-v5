@@ -27,7 +27,7 @@ _FRED_GDP_URL = (
 )
 
 # Regex for valid stock ticker: 1-5 uppercase letters, optionally a class suffix like .A
-_TICKER_RE = re.compile(r"^[A-Z]{1,5}$")
+_TICKER_RE = re.compile(r"^[A-Z]{1,5}(\.[A-Z])?$")
 
 
 def _looks_like_ticker(entity: str) -> bool:

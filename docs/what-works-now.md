@@ -1,6 +1,6 @@
 # Garvis — Current State
 
-Last updated: 2026-03-21
+Last updated: 2026-03-21 (refactor pass)
 
 ---
 
@@ -24,10 +24,17 @@ Last updated: 2026-03-21
 ### Intent Classification
 Every voice request routes to one of:
 - `web_search` → Tavily + Exa in parallel → top 5 results injected into prompt
-- `financial_data` → Polygon.io (no key set — falls back to Gemini knowledge)
+- `financial_data` → Polygon.io (snapshot + fundamentals + 52w range + earnings; no key = Gemini fallback)
 - `document_qa` → Qdrant vector search over uploaded docs
 - `gmail_search` → Gmail REST API → top 5 emails fetched with full body
-- `gmail_send` → draft read-back flow (user confirms before send)
+- `gmail_send` → draft read-back flow
+- `gmail_confirm_send` → user said "yes send it" → email actually sent
+- `gmail_reply` → reply to a specific thread
+- `calendar_read` → Google Calendar list events (today/tomorrow/this_week/next_week)
+- `calendar_write` → create calendar event (after user confirms details)
+- `notion_search` → search Notion workspace pages and databases
+- `slack_search` → search Slack messages
+- `slack_send` → post message to Slack channel
 - `general_conversation` → pure Gemini, no retrieval
 
 ### Gmail Integration
@@ -69,10 +76,36 @@ Every voice request routes to one of:
 - Drag-and-drop at `/documents`
 - Shows upload progress states (uploading → processing → done)
 
+### Google Calendar Integration
+- OAuth flow: Settings → Connect Calendar → Google consent → redirects back
+- Reads events for today, tomorrow, this week, next week
+- Creates events when user confirms details verbally
+- Shares Google OAuth client with Gmail (different scopes)
+
+### Notion Integration
+- OAuth flow: Settings → Connect Notion → Notion consent → redirects back
+- Searches pages and databases by query string
+- Can read full page content via two-step Gemini function calling
+
+### Document Upload + RAG
+- Drag-and-drop at `/documents`
+- Persistent document list: loads all user docs from Qdrant on mount (not just session)
+- Upload progress states (uploading → processing → done)
+
+### Session History Persistence
+- Conversation history survives page refresh
+- Session ID persisted in localStorage as `garvis_session_id`
+- On mount: `GET /api/session/history` reloads last 20 turns from Redis into historyRef
+
+### Landing Page
+- Full marketing page at `/`
+- Sections: Nav, Hero, StatsStrip, Features, HowItWorks, Pricing, FinalCTA, Footer
+- Scroll-reveal animations, responsive layout
+
 ### Settings + Billing UI
 - Live usage stats (voice minutes, doc count) with progress bars
 - Upgrade to Pro button (Stripe checkout wired, webhook placeholder)
-- Gmail connection section with connected/not-connected state
+- Gmail, Calendar, Notion, Slack connection sections with connect/disconnect buttons
 
 ---
 
@@ -80,23 +113,15 @@ Every voice request routes to one of:
 
 ### Financial Data
 - `POLYGON_API_KEY` not set → financial intent answers from Gemini training data only (no live prices)
+- Code is fully built with earnings, fundamentals, 52w range — just needs the API key
 
-### Conversation History on Refresh
-- `historyRef` lives in React state — lost on page refresh
-- Redis has the turns but frontend doesn't reload them on mount
-- Fix: on mount, call `GET /api/session/history` and seed `historyRef`
-
-### Document List Persistence
-- Documents page only shows docs uploaded in the current session
-- Fix: on mount, call Qdrant to list docs for user_id
+### Slack Integration
+- Code is fully built (OAuth, tool, intent, registry routing)
+- Blocked: Slack requires HTTPS redirect URI — need deployment or ngrok tunnel before it can be tested
 
 ### Stripe Webhook
 - Webhook URL currently a placeholder — not receiving events
 - For local dev: `stripe listen --forward-to localhost:8000/api/billing/webhook`
-
-### Gmail Send
-- Draft read-back is implemented; actual send (`gmail_confirm_send`) is not yet wired to a confirmation intent
-- Garvis can read the draft but can't yet send after "yes, send it"
 
 ### Deployment
 - Not deployed yet — running locally only

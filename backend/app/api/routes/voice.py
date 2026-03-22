@@ -23,8 +23,6 @@ from fastapi import APIRouter, File, Form, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from google import genai
 from google.genai import types as gtypes
-import json as _json
-
 from app.config.settings import settings
 from app.memory.extractor import extract_memories
 from app.memory.long_term import LongTermMemory
@@ -53,9 +51,36 @@ def get_gemini_client() -> genai.Client:
         _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
     return _gemini_client
 
+async def _safe_classify(transcript: str) -> dict:
+    """Classify intent with 1.5s timeout; falls back to general_conversation."""
+    try:
+        return await asyncio.wait_for(
+            classify_intent(transcript, settings.GEMINI_API_KEY),
+            timeout=1.5,
+        )
+    except Exception as exc:
+        logger.debug("Intent classification failed: %s", exc)
+        return {"intent": "general_conversation", "entities": [], "rephrased_queries": []}
+
+
+async def _safe_recall(user_id: str, transcript: str) -> str:
+    """Recall long-term memories with 1.5s timeout; returns empty string on failure."""
+    try:
+        ltm = LongTermMemory(
+            user_id=user_id,
+            openai_key=settings.OPENAI_API_KEY,
+            supabase_url=settings.SUPABASE_URL,
+            supabase_key=settings.SUPABASE_KEY,
+        )
+        return await asyncio.wait_for(ltm.get_context_string(transcript), timeout=1.5)
+    except Exception as exc:
+        logger.debug("Memory recall failed: %s", exc)
+        return ""
+
+
 _CARTESIA_VOICE_ID   = "5ee9feff-1265-424a-9d7f-8e4d431a12c7"
 _CARTESIA_VERSION    = "2024-06-10"
-_ELEVENLABS_VOICE_ID = "pNInz6obpgDQGcFmaJgB"   # Adam — neutral, clear
+_ELEVENLABS_VOICE_ID = "pNInz6obpgDQGcFmaJgB"   # Adam (pre-made, free plan)
 _SAMPLE_RATE         = 22050
 _MARKDOWN_RE       = re.compile(
     r"(\*{1,2}|_{1,2}|~~|`+)|^#{1,6}\s+|^[-*+]\s+", re.MULTILINE
@@ -163,34 +188,8 @@ async def voice(
         return {"ignored": True}
 
     # ── 2. Concurrently: classify intent + recall long-term memories ──────
-    async def _safe_classify():
-        try:
-            return await asyncio.wait_for(
-                classify_intent(transcript, settings.GEMINI_API_KEY),
-                timeout=1.5,
-            )
-        except Exception as exc:
-            logger.debug("Intent classification failed: %s", exc)
-            return {"intent": "general_conversation", "entities": [], "rephrased_queries": []}
-
-    async def _safe_recall():
-        try:
-            ltm = LongTermMemory(
-                user_id=user_id,
-                openai_key=settings.OPENAI_API_KEY,
-                supabase_url=settings.SUPABASE_URL,
-                supabase_key=settings.SUPABASE_KEY,
-            )
-            return await asyncio.wait_for(
-                ltm.get_context_string(transcript),
-                timeout=1.5,
-            )
-        except Exception as exc:
-            logger.debug("Memory recall failed: %s", exc)
-            return ""
-
     intent_result, memory_context = await asyncio.gather(
-        _safe_classify(), _safe_recall()
+        _safe_classify(transcript), _safe_recall(user_id, transcript)
     )
 
     intent        = intent_result.get("intent", "general_conversation")
@@ -230,14 +229,9 @@ async def voice(
         system += f"\n\n{memory_context}"
     if not context.is_empty():
         if context.intent in ("gmail_search", "gmail_send", "gmail_reply"):
-            system += (
-                "\n\nHere are the relevant emails from the user's inbox:\n"
-                f"{context.content}\n\n"
-                "Brief the user on what matters in one or two spoken sentences. "
-                "Lead with the most important email. Use first names only. "
-                "Use the dates naturally ('yesterday', 'last Tuesday'). "
-                "Don't say 'I found X emails'. Don't list all emails unless explicitly asked."
-            )
+            # The content already contains a mode-specific LLM instruction
+            # baked in by _build_email_context — no need to add another layer here.
+            system += f"\n\n{context.content}"
         elif context.intent == "gmail_confirm_send":
             system += (
                 "\n\nEmail action result:\n"
@@ -358,7 +352,7 @@ async def voice_stream(
 
     async def event_stream():
         if not audio_bytes:
-            yield f"data: {_json.dumps({'type': 'ignored'})}\n\n"
+            yield f"data: {json.dumps({'type': 'ignored'})}\n\n"
             return
 
         # ── 1. Deepgram REST STT ──────────────────────────────────────
@@ -379,7 +373,7 @@ async def voice_stream(
             r.raise_for_status()
         except Exception as exc:
             logger.error("STT failed: %s", exc)
-            yield f"data: {_json.dumps({'type': 'error', 'message': 'STT failed'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': 'STT failed'})}\n\n"
             return
 
         alts = (
@@ -390,38 +384,17 @@ async def voice_stream(
         )
         transcript_text = (alts[0].get("transcript", "") if alts else "").strip()
         if not transcript_text:
-            yield f"data: {_json.dumps({'type': 'ignored'})}\n\n"
+            yield f"data: {json.dumps({'type': 'ignored'})}\n\n"
             return
 
         # ── Send transcript immediately ───────────────────────────────
         logger.info("Stream transcript: %r", transcript_text)
-        yield f"data: {_json.dumps({'type': 'transcript', 'text': transcript_text})}\n\n"
+        yield f"data: {json.dumps({'type': 'transcript', 'text': transcript_text})}\n\n"
 
         # ── 2. Concurrent: intent + memory recall ─────────────────────
-        async def _safe_classify():
-            try:
-                return await asyncio.wait_for(
-                    classify_intent(transcript_text, settings.GEMINI_API_KEY),
-                    timeout=1.5,
-                )
-            except Exception as exc:
-                logger.debug("Intent failed: %s", exc)
-                return {"intent": "general_conversation", "entities": [], "rephrased_queries": []}
-
-        async def _safe_recall():
-            try:
-                ltm = LongTermMemory(
-                    user_id=user_id,
-                    openai_key=settings.OPENAI_API_KEY,
-                    supabase_url=settings.SUPABASE_URL,
-                    supabase_key=settings.SUPABASE_KEY,
-                )
-                return await asyncio.wait_for(ltm.get_context_string(transcript_text), timeout=1.5)
-            except Exception as exc:
-                logger.debug("Memory recall failed: %s", exc)
-                return ""
-
-        intent_result, memory_context = await asyncio.gather(_safe_classify(), _safe_recall())
+        intent_result, memory_context = await asyncio.gather(
+            _safe_classify(transcript_text), _safe_recall(user_id, transcript_text)
+        )
 
         intent        = intent_result.get("intent", "general_conversation")
         entities      = intent_result.get("entities", [])
@@ -429,11 +402,17 @@ async def voice_stream(
         gmail_filters = intent_result.get("gmail_filters", {})
         logger.info("Stream intent: %s", intent)
 
-        # ── 3. Tool dispatch ──────────────────────────────────────────
+        # ── 3. Tool dispatch (side-effect intents only) ───────────────
+        # gmail_search, gmail_reply, calendar_read, calendar_write, and
+        # notion_search all use Gemini function calling (see step 5).
+        # Their data lives in conversation history, enabling follow-up questions.
+        # Only intents with side effects that need the old dispatch path remain here
+        # (gmail_send, gmail_confirm_send, slack_search, slack_send, document_qa, etc.)
         from app.tools.normalizer import ContextPayload
+        _FC_INTENTS = {"gmail_search", "gmail_reply", "calendar_read", "calendar_write", "notion_search"}
         context = ContextPayload(intent=intent, content="")
 
-        if intent not in ("general_conversation", "memory_operation"):
+        if intent not in ("general_conversation", "memory_operation") and intent not in _FC_INTENTS:
             try:
                 context = await asyncio.wait_for(
                     tool_registry.dispatch(
@@ -454,16 +433,7 @@ async def voice_stream(
         if memory_context:
             system += f"\n\n{memory_context}"
         if not context.is_empty():
-            if context.intent in ("gmail_search", "gmail_send", "gmail_reply"):
-                system += (
-                    "\n\nHere are the relevant emails from the user's inbox:\n"
-                    f"{context.content}\n\n"
-                    "Brief the user on what matters in one or two spoken sentences. "
-                    "Lead with the most important email. Use first names only. "
-                    "Use the dates naturally ('yesterday', 'last Tuesday'). "
-                    "Don't say 'I found X emails'. Don't list all emails unless explicitly asked."
-                )
-            elif context.intent == "gmail_confirm_send":
+            if context.intent == "gmail_confirm_send":
                 system += (
                     "\n\nEmail action result:\n"
                     f"{context.content}\n\n"
@@ -474,53 +444,82 @@ async def voice_stream(
 
         # ── 5. Gemini LLM ─────────────────────────────────────────────
         try:
-            history_data = _json.loads(history)
+            history_data = json.loads(history)
         except Exception:
             history_data = []
 
         contents = history_data + [{"role": "user", "parts": [{"text": transcript_text}]}]
 
+        function_turns: list[dict] = []
         try:
             gemini = get_gemini_client()
-            resp = await gemini.aio.models.generate_content(
-                model="models/gemini-2.5-flash",
-                contents=contents,
-                config=gtypes.GenerateContentConfig(
-                    system_instruction=system,
-                    temperature=0.7,
-                    max_output_tokens=200,
-                    thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
-                    tools=[
-                        gtypes.Tool(
-                            google_search=gtypes.GoogleSearchRetrieval(
-                                dynamic_retrieval_config=gtypes.DynamicRetrievalConfig(
-                                    dynamic_threshold=0.6
+
+            if intent in ("gmail_search", "gmail_reply"):
+                from app.tools.gmail_function import run_with_gmail
+                response_text, function_turns = await asyncio.wait_for(
+                    run_with_gmail(contents, system, user_id, settings, gemini),
+                    timeout=9.0,
+                )
+
+            elif intent in ("calendar_read", "calendar_write"):
+                from app.tools.calendar_function import run_with_calendar
+                response_text, function_turns = await asyncio.wait_for(
+                    run_with_calendar(contents, system, user_id, settings, gemini),
+                    timeout=9.0,
+                )
+
+            elif intent == "notion_search":
+                from app.tools.notion_function import run_with_notion
+                response_text, function_turns = await asyncio.wait_for(
+                    run_with_notion(contents, system, user_id, settings, gemini),
+                    timeout=9.0,
+                )
+
+            else:
+                # ── Standard path: context already in system prompt ────
+                resp = await gemini.aio.models.generate_content(
+                    model="models/gemini-2.5-flash",
+                    contents=contents,
+                    config=gtypes.GenerateContentConfig(
+                        system_instruction=system,
+                        temperature=0.7,
+                        max_output_tokens=200,
+                        thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
+                        tools=[
+                            gtypes.Tool(
+                                google_search=gtypes.GoogleSearchRetrieval(
+                                    dynamic_retrieval_config=gtypes.DynamicRetrievalConfig(
+                                        dynamic_threshold=0.6
+                                    )
                                 )
                             )
-                        )
-                    ],
-                ),
-            )
-            response_text = (resp.text or "").strip()
+                        ],
+                    ),
+                )
+                response_text = (resp.text or "").strip()
+
         except Exception as exc:
             logger.error("LLM failed: %s", exc)
-            yield f"data: {_json.dumps({'type': 'error', 'message': 'LLM failed'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': 'LLM failed'})}\n\n"
             return
 
         logger.info("Stream response: %r", response_text[:80])
 
-        # ── Send response text + citations ────────────────────────────
+        # ── Send response + function_turns for frontend history ───────
+        # function_turns must be stored by the frontend in historyRef so
+        # follow-up email questions work without re-fetching.
         citations_data = [
             {"url": c.url, "title": c.title, "snippet": c.snippet}
             for c in context.citations
         ]
-        yield f"data: {_json.dumps({'type': 'response', 'text': response_text, 'citations': citations_data, 'intent': intent})}\n\n"
+        yield f"data: {json.dumps({'type': 'response', 'text': response_text, 'citations': citations_data, 'intent': intent, 'function_turns': function_turns})}\n\n"
 
         if not response_text:
-            yield f"data: {_json.dumps({'type': 'done'})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
             return
 
         # ── 6. TTS — streaming (Cartesia or ElevenLabs) ──────────────
+        logger.info("TTS provider requested: %r | key set: %s", tts_provider, bool(settings.ELEVENLABS_API_KEY))
         try:
             if tts_provider == "elevenlabs" and settings.ELEVENLABS_API_KEY:
                 async with client.stream(
@@ -540,7 +539,7 @@ async def voice_stream(
                     tts_r.raise_for_status()
                     async for chunk in tts_r.aiter_bytes(chunk_size=4096):
                         if chunk:
-                            yield f"data: {_json.dumps({'type': 'audio_chunk', 'data': base64.b64encode(chunk).decode()})}\n\n"
+                            yield f"data: {json.dumps({'type': 'audio_chunk', 'data': base64.b64encode(chunk).decode()})}\n\n"
             else:
                 async with client.stream(
                     "POST",
@@ -572,27 +571,30 @@ async def voice_stream(
                     async for line in tts_r.aiter_lines():
                         if not line.startswith("data: "):
                             continue
-                        tts_chunk = _json.loads(line[6:])
+                        tts_chunk = json.loads(line[6:])
                         if tts_chunk.get("type") == "chunk":
-                            yield f"data: {_json.dumps({'type': 'audio_chunk', 'data': tts_chunk['data']})}\n\n"
+                            yield f"data: {json.dumps({'type': 'audio_chunk', 'data': tts_chunk['data']})}\n\n"
                         elif tts_chunk.get("type") == "done":
                             break
-            yield f"data: {_json.dumps({'type': 'audio_done'})}\n\n"
+            yield f"data: {json.dumps({'type': 'audio_done'})}\n\n"
         except Exception as exc:
             logger.error("TTS failed: %s", exc)
-            yield f"data: {_json.dumps({'type': 'done'})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
             return
 
         # ── 7. Background save ────────────────────────────────────────
+        # Include function_turns between user and model turns so Redis history
+        # preserves the full Gemini conversation structure.
         updated_history = history_data + [
             {"role": "user",  "parts": [{"text": transcript_text}]},
+            *function_turns,
             {"role": "model", "parts": [{"text": response_text}]},
         ]
         asyncio.create_task(
             _background_save(user_id, session_id, transcript_text, response_text, updated_history)
         )
 
-        yield f"data: {_json.dumps({'type': 'done'})}\n\n"
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     return StreamingResponse(
         event_stream(),

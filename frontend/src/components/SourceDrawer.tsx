@@ -4,14 +4,12 @@ import type { Citation } from "@/types";
 
 interface SourceDrawerProps {
   citations: Citation[];
-  intent: string;
   isOpen: boolean;
   onClose: () => void;
 }
 
 export function SourceDrawer({
   citations,
-  intent,
   isOpen,
   onClose,
 }: SourceDrawerProps) {

@@ -4,21 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { Citation, PipelineState, TranscriptEntry } from "@/types";
 import { VoiceActivityDetector } from "@/lib/voice/vad";
 import { validateAudio, isWebAudioSupported } from "@/lib/voice/audioAnalysis";
-
-const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
-
-/** Persistent anonymous user ID — survives page refresh. */
-function getUserId(): string {
-  if (typeof window === "undefined") return "guest";
-  const key = "garvis_user_id";
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(key, id);
-  }
-  return id;
-}
+import { BACKEND_URL, getUserId } from "@/lib/utils";
 
 export function useVoiceSession() {
   const [pipelineState, setPipelineState] = useState<PipelineState>("idle");
@@ -228,7 +214,7 @@ export function useVoiceSession() {
       const blob = new Blob(chunksRef.current, { type: "audio/webm" });
       const form = new FormData();
       form.append("audio",        blob, "audio.webm");
-      form.append("history",      JSON.stringify(historyRef.current.slice(-10)));
+      form.append("history",      JSON.stringify(historyRef.current.slice(-20)));
       form.append("user_id",      userIdRef.current);
       form.append("session_id",   sessionIdRef.current);
       form.append("tts_provider", ttsProvider);
@@ -266,6 +252,13 @@ export function useVoiceSession() {
               } else if (event.type === "response") {
                 if (event.text) {
                   addEntry("assistant", event.text);
+                  // Store function call/response turns before the model text turn.
+                  // This keeps the Gemini history structure intact so follow-up
+                  // email questions ("read me the second one", "reply to that")
+                  // work without re-fetching — the email data is already in context.
+                  if (Array.isArray(event.function_turns) && event.function_turns.length > 0) {
+                    historyRef.current.push(...event.function_turns);
+                  }
                   historyRef.current.push({ role: "model", parts: [{ text: event.text }] });
                 }
                 setCitations(Array.isArray(event.citations) ? event.citations : []);
@@ -313,7 +306,7 @@ export function useVoiceSession() {
     recorderRef.current = recorder;
     setIsRecording(true);
     setPipelineState("listening");
-  }, [isRecording, addEntry]);
+  }, [isRecording, addEntry, ttsProvider]);
 
   const stopRecording = useCallback(() => {
     if (recorderRef.current && recorderRef.current.state === "recording") {
@@ -420,7 +413,6 @@ export function useVoiceSession() {
     stopRecording,
     interrupt,
     micAnalyserNode,
-    ttsAnalyserNode: null as AnalyserNode | null,
     citations,
     ttsProvider,
     setTtsProvider,

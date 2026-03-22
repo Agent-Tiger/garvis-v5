@@ -16,11 +16,16 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload-dir app
 
 | File | Prefix | Purpose |
 |------|--------|---------|
-| `app/api/routes/voice.py` | `/api/voice` | Voice pipeline (main) |
-| `app/api/routes/documents.py` | `/api/documents` | Document upload + RAG |
+| `app/api/routes/voice.py` | `/api/voice`, `/api/session` | Voice pipeline (main) + session history |
+| `app/api/routes/documents.py` | `/api/documents` | Document upload + list + RAG |
 | `app/api/routes/billing.py` | `/api/billing` | Stripe checkout + webhook + usage |
-| `app/api/routes/gmail.py` | `/api/gmail` | Gmail OAuth flow + status + disconnect |
-| `app/api/routes/health.py` | `/api/health` | Health check |
+| `app/api/routes/gmail.py` | `/api/gmail` | Gmail OAuth flow (uses OAuthTokenManager) |
+| `app/api/routes/calendar.py` | `/api/calendar` | Google Calendar OAuth flow |
+| `app/api/routes/notion.py` | `/api/notion` | Notion OAuth flow |
+| `app/api/routes/slack.py` | `/api/slack` | Slack OAuth flow |
+| `app/api/routes/health.py` | `/health` | Health check |
+
+All OAuth routes follow the same pattern: `GET /auth`, `GET /callback`, `GET /status`, `DELETE /disconnect`. See `docs/api-reference.md` for full endpoint shapes.
 
 ---
 

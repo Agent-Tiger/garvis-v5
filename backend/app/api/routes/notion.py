@@ -7,8 +7,6 @@ DELETE /api/notion/disconnect  → removes stored tokens
 """
 
 import base64
-import hashlib
-import hmac
 import logging
 from urllib.parse import urlencode
 
@@ -17,6 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
+from app.services.oauth_helpers import sign_state, verify_state
 from app.services.oauth_token_manager import get_token_manager
 
 logger = logging.getLogger(__name__)
@@ -24,25 +23,6 @@ router = APIRouter(prefix="/api/notion", tags=["notion"])
 
 _NOTION_AUTH_URL = "https://api.notion.com/v1/oauth/authorize"
 _TOKEN_URL = "https://api.notion.com/v1/oauth/token"
-
-
-# ── CSRF state helpers ────────────────────────────────────────────────────────
-
-def _sign_state(user_id: str) -> str:
-    secret = (settings.GMAIL_STATE_SECRET or "dev-secret").encode()
-    sig = hmac.new(secret, user_id.encode(), hashlib.sha256).hexdigest()
-    return f"{user_id}|{sig}"
-
-
-def _verify_state(state: str) -> str:
-    try:
-        user_id, sig = state.split("|", 1)
-    except ValueError:
-        raise HTTPException(400, "Invalid state param")
-    expected = _sign_state(user_id)
-    if not hmac.compare_digest(state, expected):
-        raise HTTPException(400, "State signature mismatch — possible CSRF")
-    return user_id
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -53,7 +33,7 @@ async def notion_auth(x_user_id: str = Header(..., alias="x-user-id")):
     if not settings.NOTION_CLIENT_ID or not settings.NOTION_REDIRECT_URI:
         raise HTTPException(500, "Notion OAuth not configured")
 
-    state = _sign_state(x_user_id)
+    state = sign_state(x_user_id)
     params = {
         "client_id": settings.NOTION_CLIENT_ID,
         "redirect_uri": settings.NOTION_REDIRECT_URI,
@@ -79,7 +59,7 @@ async def notion_callback(
         return RedirectResponse(f"{frontend_url}/settings?notion=error&reason={reason}")
 
     try:
-        user_id = _verify_state(state)
+        user_id = verify_state(state)
     except HTTPException:
         return RedirectResponse(f"{frontend_url}/settings?notion=error&reason=csrf")
 

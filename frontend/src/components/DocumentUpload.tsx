@@ -2,22 +2,9 @@
 
 import { useState, useCallback, useRef, useEffect } from "react";
 import type { Document } from "@/types";
+import { BACKEND_URL, getUserId } from "@/lib/utils";
 
 type UploadState = "idle" | "uploading" | "processing" | "done" | "error";
-
-const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
-
-function getUserId(): string {
-  if (typeof window === "undefined") return "anonymous";
-  const key = "garvis_user_id";
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(key, id);
-  }
-  return id;
-}
 
 const ACCEPTED_TYPES = [
   "application/pdf",
