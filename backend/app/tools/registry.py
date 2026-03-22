@@ -12,12 +12,26 @@ from app.tools import slack as _slack_mod
 logger = logging.getLogger(__name__)
 
 
+_GMAIL_NOISE = {
+    "email", "emails", "inbox", "mail", "message", "messages",
+    "summarize", "summary", "latest", "recent", "new", "read",
+    "show", "check", "get", "my", "the",
+}
+
 def _build_gmail_query(entities: list[str], gmail_filters: dict) -> str:
-    """Convert entities + structured filters into a Gmail search query string."""
+    """Convert entities + structured filters into a Gmail search query string.
+
+    Always includes `in:inbox` so Gmail returns results newest-first (date sort).
+    Without it, any text search term causes relevance-based sort which breaks
+    'latest emails' queries.
+    """
     from datetime import date, timedelta
-    parts = []
-    if entities:
-        parts.extend(entities)
+    parts = ["in:inbox"]  # always first — guarantees date-desc ordering
+
+    # Filter out noise words that would corrupt Gmail's sort order
+    meaningful = [e for e in entities if e.lower() not in _GMAIL_NOISE]
+    parts.extend(meaningful)
+
     sender = gmail_filters.get("from")
     if sender:
         parts.append(f"from:{sender}")
@@ -34,7 +48,31 @@ def _build_gmail_query(entities: list[str], gmail_filters: dict) -> str:
         parts.append("is:starred")
     if gmail_filters.get("has_attachment"):
         parts.append("has:attachment")
-    return " ".join(parts) if parts else "in:inbox"
+    return " ".join(parts)
+
+
+def _determine_fetch_mode(entities: list[str], filters: dict) -> str:
+    """Map request specificity to a fetch mode.
+
+    read   — specific sender + tight time window (≤1 day)
+             → 1 email, full body, read-back instruction
+    search — has a sender OR has meaningful topic keywords
+             → 5 emails, medium body, search-results instruction
+    browse — general inbox overview, no sender, no topic
+             → 5 emails, brief body, inbox-briefing instruction
+    """
+    meaningful = [e for e in entities if e.lower() not in _GMAIL_NOISE]
+    has_sender = bool(filters.get("from"))
+    has_topic  = bool(meaningful)
+    tight_time = (
+        filters.get("after_days") is not None
+        and int(filters.get("after_days", 99)) <= 1
+    )
+    if has_sender and tight_time:
+        return "read"
+    if has_sender or has_topic:
+        return "search"
+    return "browse"
 
 
 async def dispatch(
@@ -75,16 +113,12 @@ async def dispatch(
             )
 
         elif intent in ("gmail_search", "gmail_send", "gmail_reply"):
-            filters = gmail_filters or {}
-            query = _build_gmail_query(entities, filters)
-            logger.info("gmail query: %r (entities=%s filters=%s)", query, entities, filters)
-            # Read mode: specific sender + keyword + tight time window → 1 email, full body
-            # Scan mode: overview / inbox browse → 3 emails, short summary
-            is_read_mode = (
-                bool(filters.get("from")) and
-                len(entities) >= 1 and
-                filters.get("after_days") is not None and
-                int(filters.get("after_days", 99)) <= 1
+            filters    = gmail_filters or {}
+            query      = _build_gmail_query(entities, filters)
+            fetch_mode = _determine_fetch_mode(entities, filters)
+            logger.info(
+                "gmail: query=%r fetch_mode=%s (entities=%s filters=%s)",
+                query, fetch_mode, entities, filters,
             )
             return await _gmail_mod.gmail_search(
                 query=query,
@@ -93,8 +127,7 @@ async def dispatch(
                 client_secret=settings.GMAIL_CLIENT_SECRET,
                 supabase_url=settings.SUPABASE_URL,
                 supabase_key=settings.SUPABASE_KEY,
-                max_results=1 if is_read_mode else 3,
-                body_limit=600 if is_read_mode else 200,
+                fetch_mode=fetch_mode,
             )
 
         elif intent == "gmail_confirm_send":

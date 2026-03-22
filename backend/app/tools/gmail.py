@@ -191,45 +191,135 @@ def _extract_body(payload: dict) -> str:
     return ""
 
 
-def _format_message_compact(msg: dict, body_limit: int = 200) -> str:
-    """Format a Gmail message as a compact, voice-optimized one-liner.
+# ── Fetch mode config ────────────────────────────────────────────────────────
+#
+# Three modes drive how many emails we fetch and how much body we read:
+#
+#   browse — inbox overview ("my latest emails", "summarize my inbox")
+#            5 emails, 150 chars body, thread-deduplicated newest-first
+#
+#   search — sender or topic filter ("emails from Sarah", "emails about contract")
+#            5 emails, 300 chars body, relevance order
+#
+#   read   — single specific email ("what did Sarah say today")
+#            1 email, 900 chars body, full content
+#
+_FETCH_CONFIG: dict[str, dict] = {
+    "browse": {"max_results": 5, "body_limit": 150},
+    "search": {"max_results": 5, "body_limit": 300},
+    "read":   {"max_results": 1, "body_limit": 900},
+}
 
-    Output: [yesterday] Sarah Chen — Subject: body preview…
-    This format is pre-digested so Gemini can brief the user naturally without
-    reciting raw email headers or trying to enumerate all results.
-    """
+
+# ── Shared field extractors ───────────────────────────────────────────────────
+
+def _sender_display(headers: list[dict]) -> str:
+    """Extract readable sender name from RFC 2822 From header."""
+    raw = _get_header(headers, "From") or "Unknown"
+    m = re.match(r'^"?([^"<]+?)"?\s*<', raw)
+    return m.group(1).strip() if m else raw.split("@")[0]
+
+
+def _date_label(headers: list[dict]) -> str:
+    """Convert RFC 2822 Date header to a spoken-friendly relative label."""
+    from email.utils import parsedate_to_datetime
+    from datetime import date as _date
+    raw = _get_header(headers, "Date") or ""
+    try:
+        dt = parsedate_to_datetime(raw)
+        delta = (_date.today() - dt.date()).days
+        if delta == 0:   return "today"
+        if delta == 1:   return "yesterday"
+        if delta <= 6:   return dt.strftime("%A")       # "Tuesday"
+        return dt.strftime("%B %d")                     # "March 15"
+    except Exception:
+        return raw[:16] if raw else "unknown date"
+
+
+def _body_text(payload: dict, limit: int) -> str:
+    """Extract plain-text body, collapse whitespace, truncate at word boundary."""
+    text = _extract_body(payload).strip()
+    text = re.sub(r"\s+", " ", text)
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0] + "…"
+    return text or ""
+
+
+# ── Per-mode formatters ───────────────────────────────────────────────────────
+
+def _fmt_brief(msg: dict, body_limit: int) -> str:
+    """One-liner for browse/search: [date] Sender — Subject: preview…"""
     payload = msg.get("payload", {})
     headers = payload.get("headers", [])
-
-    # Extract display name from "John Doe <john@...>" or plain address
-    raw_sender = _get_header(headers, "From") or "Unknown"
-    name_match = re.match(r'^"?([^"<]+?)"?\s*<', raw_sender)
-    sender_display = name_match.group(1).strip() if name_match else raw_sender.split("@")[0]
-
-    # Convert RFC 2822 date to relative/friendly label
-    raw_date = _get_header(headers, "Date") or ""
-    try:
-        from email.utils import parsedate_to_datetime
-        from datetime import date as _date
-        dt = parsedate_to_datetime(raw_date)
-        delta = (_date.today() - dt.date()).days
-        if delta == 0:   date_display = "today"
-        elif delta == 1: date_display = "yesterday"
-        elif delta <= 6: date_display = dt.strftime("%A")       # "Tuesday"
-        else:            date_display = dt.strftime("%B %d")    # "March 15"
-    except Exception:
-        date_display = raw_date[:16] if raw_date else "unknown date"
-
+    sender  = _sender_display(headers)
+    date    = _date_label(headers)
     subject = _get_header(headers, "Subject") or "(no subject)"
+    body    = _body_text(payload, body_limit) or msg.get("snippet", "").strip()
+    return f"[{date}] {sender} — {subject}: {body}"
 
-    body = _extract_body(payload).strip()
-    body = re.sub(r"\s+", " ", body)   # collapse whitespace before truncating
-    if len(body) > body_limit:
-        body = body[:body_limit].rsplit(" ", 1)[0] + "…"
-    if not body:
-        body = msg.get("snippet", "").strip()
 
-    return f"[{date_display}] {sender_display} — {subject}: {body}"
+def _fmt_full(msg: dict, body_limit: int) -> str:
+    """Expanded format for read mode — full sender, date, subject, body block."""
+    payload = msg.get("payload", {})
+    headers = payload.get("headers", [])
+    sender  = _sender_display(headers)
+    date    = _date_label(headers)
+    subject = _get_header(headers, "Subject") or "(no subject)"
+    body    = _body_text(payload, body_limit) or msg.get("snippet", "").strip()
+    return (
+        f"From: {sender}\n"
+        f"Date: {date}\n"
+        f"Subject: {subject}\n"
+        f"Body: {body}"
+    )
+
+
+# ── Content builder — packages emails + mode-specific LLM instruction ─────────
+
+def _build_email_context(
+    messages: list[dict],
+    fetch_mode: str,
+    total_estimate: int,
+    body_limit: int,
+) -> str:
+    """Build the full content string injected into the system prompt.
+
+    Embeds a mode-specific LLM instruction so the voice.py pipeline doesn't
+    need to know what was fetched — the instruction always matches the data.
+    """
+    n = len(messages)
+
+    if fetch_mode == "read":
+        body = _fmt_full(messages[0], body_limit)
+        return (
+            f"EMAIL:\n{body}\n\n"
+            "Summarize this email for the user in 1-2 spoken sentences. "
+            "Who sent it, what it says, any action needed. Use the sender's first name."
+        )
+
+    # browse or search — numbered list
+    lines = [f"{i + 1}. {_fmt_brief(m, body_limit)}" for i, m in enumerate(messages)]
+
+    if fetch_mode == "browse":
+        # total_estimate is Gmail's approximate inbox size
+        scope = f"~{total_estimate} total" if total_estimate > n else f"{n} total"
+        header = f"INBOX — {scope} emails, showing {n} most recent (newest first):"
+        instruction = (
+            f"Give the user a quick inbox briefing in 2 sentences max. "
+            "Lead with the most recent email. Use first names and natural dates. "
+            f"You are only seeing the {n} most recent — never claim to know "
+            "the total size of their inbox or say 'those are all your emails'."
+        )
+    else:  # search
+        scope = f"~{total_estimate} matches" if total_estimate > n else f"{n} match{'es' if n != 1 else ''}"
+        header = f"EMAIL SEARCH — {scope}, showing {n} most relevant:"
+        instruction = (
+            "Tell the user what you found in 1-2 sentences. "
+            "Lead with the most relevant or most recent result. "
+            "Use first names and natural dates."
+        )
+
+    return f"{header}\n" + "\n".join(lines) + f"\n\n{instruction}"
 
 
 # ── Public tool functions ────────────────────────────────────────────────────
@@ -241,15 +331,19 @@ async def gmail_search(
     client_secret: Optional[str],
     supabase_url: Optional[str],
     supabase_key: Optional[str],
-    max_results: int = 3,
-    body_limit: int = 200,
+    fetch_mode: str = "browse",
 ) -> ContextPayload:
-    """Search the user's Gmail inbox and return voice-optimized compact summaries.
+    """Search Gmail and return a voice-optimized ContextPayload.
 
-    query: Gmail search syntax (built by registry._build_gmail_query).
-    max_results: 3 for scan/overview, 1 for specific read.
-    body_limit: 200 chars for scan, 600 for specific read.
+    fetch_mode controls fetch depth and LLM instruction:
+      browse — newest 5, thread-deduped, brief summary instruction
+      search — top 5 relevant, short summary instruction
+      read   — single email, full body, read-back instruction
     """
+    config     = _FETCH_CONFIG.get(fetch_mode, _FETCH_CONFIG["browse"])
+    max_results = config["max_results"]
+    body_limit  = config["body_limit"]
+
     access_token = await _get_valid_token(
         user_id, supabase_url, supabase_key, client_id, client_secret
     )
@@ -259,8 +353,10 @@ async def gmail_search(
     auth_headers = {"Authorization": f"Bearer {access_token}"}
 
     try:
+        import asyncio
         async with httpx.AsyncClient(timeout=15) as client:
-            # Search for message IDs
+
+            # ── 1. List message IDs ────────────────────────────────────────
             search_res = await client.get(
                 f"{_GMAIL_API}/messages",
                 headers=auth_headers,
@@ -273,16 +369,29 @@ async def gmail_search(
                     content="[Gmail search failed — tell the user there was an error reaching their inbox]",
                 )
 
-            messages = search_res.json().get("messages", [])
+            data            = search_res.json()
+            messages        = data.get("messages", [])
+            total_estimate  = data.get("resultSizeEstimate", 0)
+
             if not messages:
                 return ContextPayload(
                     intent="gmail_search",
-                    content=f"[No emails found matching: {query}]",
+                    content="[No emails found — tell the user nothing matched their query]",
                 )
 
-            # Fetch full messages in parallel
-            import asyncio
+            # ── 2. Thread deduplication (browse only) ─────────────────────
+            # Prevents 3 replies in the same thread from consuming all slots.
+            if fetch_mode == "browse":
+                seen: set[str] = set()
+                deduped: list[dict] = []
+                for m in messages:
+                    tid = m.get("threadId", m["id"])
+                    if tid not in seen:
+                        seen.add(tid)
+                        deduped.append(m)
+                messages = deduped
 
+            # ── 3. Fetch full message content in parallel ──────────────────
             async def _fetch(msg_id: str) -> Optional[dict]:
                 r = await client.get(
                     f"{_GMAIL_API}/messages/{msg_id}",
@@ -292,24 +401,26 @@ async def gmail_search(
                 return r.json() if r.status_code == 200 else None
 
             fetched = await asyncio.gather(*[_fetch(m["id"]) for m in messages])
-            valid = [m for m in fetched if m]
+            valid   = [m for m in fetched if m]
 
         if not valid:
             return ContextPayload(intent="gmail_search", content="[Could not fetch email content]")
 
-        formatted_parts = [_format_message_compact(m, body_limit) for m in valid]
-        content = "EMAILS:\n" + "\n".join(formatted_parts)
+        # ── 4. Build voice-optimised content with embedded LLM instruction ─
+        content = _build_email_context(valid, fetch_mode, total_estimate, body_limit)
+        logger.info(
+            "gmail_search: mode=%s fetched=%d total_estimate=%d",
+            fetch_mode, len(valid), total_estimate,
+        )
 
+        # ── 5. Citations (clickable links to actual emails) ────────────────
         citations = []
         for m in valid:
-            payload = m.get("payload", {})
-            headers = payload.get("headers", [])
-            subject = _get_header(headers, "Subject") or "(no subject)"
-            sender = _get_header(headers, "From") or ""
+            h = m.get("payload", {}).get("headers", [])
             citations.append(Citation(
                 url=f"https://mail.google.com/mail/u/0/#inbox/{m['id']}",
-                title=subject,
-                snippet=sender,
+                title=_get_header(h, "Subject") or "(no subject)",
+                snippet=_get_header(h, "From") or "",
             ))
 
         return ContextPayload(intent="gmail_search", content=content, citations=citations)
