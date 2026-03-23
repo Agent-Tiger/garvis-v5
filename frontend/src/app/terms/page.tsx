@@ -103,7 +103,7 @@ export default function TermsPage() {
             <p>
               You are responsible for maintaining the confidentiality of your account credentials and for all
               activity that occurs under your account. You agree to notify us immediately at{" "}
-              <a href="mailto:support@garvis.app">support@garvis.app</a> if you suspect unauthorized access to
+              <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a> if you suspect unauthorized access to
               your account. We are not liable for any loss or damage resulting from unauthorized access to your
               account.
             </p>
@@ -300,7 +300,7 @@ export default function TermsPage() {
             <p>
               You may terminate your account at any time by using the account deletion feature in the Settings
               page or by contacting us at{" "}
-              <a href="mailto:support@garvis.app">support@garvis.app</a>. Upon deletion, your personal data
+              <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>. Upon deletion, your personal data
               will be handled as described in our Privacy Policy.
             </p>
           </SubSection>
@@ -387,7 +387,7 @@ export default function TermsPage() {
           <SubSection title="14.2 Informal Resolution">
             <p>
               Before filing a formal legal claim, you agree to contact us at{" "}
-              <a href="mailto:support@garvis.app">support@garvis.app</a> and attempt to resolve the dispute
+              <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a> and attempt to resolve the dispute
               informally. We will try to resolve the issue within 30 days.
             </p>
           </SubSection>
@@ -440,7 +440,7 @@ export default function TermsPage() {
             <li>
               <strong>Notices.</strong> We may send you notices via email, through the Service interface, or
               by posting on the Service. You may send notices to us at{" "}
-              <a href="mailto:support@garvis.app">support@garvis.app</a>.
+              <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>.
             </li>
           </ul>
         </Section>
@@ -465,7 +465,7 @@ export default function TermsPage() {
             <strong>Garvis</strong>
             <br />
             Email:{" "}
-            <a href="mailto:support@garvis.app">support@garvis.app</a>
+            <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>
             <br />
             Website:{" "}
             <a href="https://garvis-v5-4tu4-agent-tigers-projects.vercel.app" target="_blank" rel="noopener noreferrer">

@@ -324,7 +324,7 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Deletion.</strong> You may request deletion of your account and all associated personal
-              data. To request deletion, email us at privacy@garvis.app or use the account deletion feature in
+              data. To request deletion, email us at hamza777usman@gmail.com or use the account deletion feature in
               Settings.
             </li>
             <li>
@@ -350,7 +350,7 @@ export default function PrivacyPage() {
           </ul>
           <p>
             To exercise any of these rights, contact us at{" "}
-            <a href="mailto:privacy@garvis.app">privacy@garvis.app</a>. We will respond within 30 days (or
+            <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>. We will respond within 30 days (or
             sooner as required by law). We may need to verify your identity before fulfilling your request.
           </p>
         </Section>
@@ -382,7 +382,7 @@ export default function PrivacyPage() {
             Garvis is not directed to children under the age of 13 (or under 16 in the European Economic Area).
             We do not knowingly collect personal information from children. If you are a parent or guardian and
             believe your child has provided us with personal information, please contact us at{" "}
-            <a href="mailto:privacy@garvis.app">privacy@garvis.app</a> and we will delete it promptly.
+            <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a> and we will delete it promptly.
           </p>
         </Section>
 
@@ -445,7 +445,7 @@ export default function PrivacyPage() {
           </ul>
           <p>
             To submit a CCPA request, contact us at{" "}
-            <a href="mailto:privacy@garvis.app">privacy@garvis.app</a>. We will respond within 45 days.
+            <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>. We will respond within 45 days.
           </p>
         </Section>
 
@@ -497,7 +497,7 @@ export default function PrivacyPage() {
             <strong>Garvis</strong>
             <br />
             Email:{" "}
-            <a href="mailto:privacy@garvis.app">privacy@garvis.app</a>
+            <a href="mailto:hamza777usman@gmail.com">hamza777usman@gmail.com</a>
             <br />
             Website:{" "}
             <a href="https://garvis-v5-4tu4-agent-tigers-projects.vercel.app" target="_blank" rel="noopener noreferrer">
