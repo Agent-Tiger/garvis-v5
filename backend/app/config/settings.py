@@ -16,10 +16,9 @@ class Settings(BaseSettings):
     QDRANT_API_KEY: Optional[str] = None
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = None
+    SUPABASE_JWT_SECRET: Optional[str] = None
     UPSTASH_REDIS_URL: Optional[str] = None
     UPSTASH_REDIS_TOKEN: Optional[str] = None
-    STRIPE_SECRET_KEY: Optional[str] = None
-    STRIPE_WEBHOOK_SECRET: Optional[str] = None
     POLYGON_API_KEY: Optional[str] = None
     ELEVENLABS_API_KEY: Optional[str] = None
 
@@ -43,6 +42,9 @@ class Settings(BaseSettings):
     SLACK_CLIENT_SECRET: Optional[str] = None
     SLACK_REDIRECT_URI: Optional[str] = None      # e.g. http://localhost:8000/api/slack/callback
     SLACK_SIGNING_SECRET: Optional[str] = None
+
+    # Global daily rate limits (all users combined). Set to 0 to disable.
+    GLOBAL_DAILY_CALL_LIMIT: int = 200  # Gemini + TTS calls per day total
 
     class Config:
         env_file = ".env"

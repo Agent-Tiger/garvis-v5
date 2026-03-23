@@ -145,6 +145,7 @@ class LongTermMemory:
                     client.table("user_memories")
                     .select("content")
                     .eq("user_id", self.user_id)
+                    .order("created_at", desc=True)
                     .limit(limit)
                     .execute()
                 )
@@ -154,16 +155,65 @@ class LongTermMemory:
                 logger.warning("LongTermMemory.recall: query failed — %s", exc)
                 return []
 
+    async def recall_recent(self, limit: int = 3) -> list[str]:
+        """Recall the most recently stored memories regardless of query similarity.
+
+        Useful for proactive surfacing — recent facts are likely relevant.
+        """
+        if not self._is_ready():
+            return []
+
+        client = await self._get_client()
+        if client is None:
+            return []
+
+        try:
+            response = await (
+                client.table("user_memories")
+                .select("content")
+                .eq("user_id", self.user_id)
+                .order("created_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            rows = response.data or []
+            return [r["content"] for r in rows if r.get("content")]
+        except Exception as exc:
+            logger.warning("LongTermMemory.recall_recent: failed — %s", exc)
+            return []
+
     async def get_context_string(self, query: str) -> str:
         """Return a formatted context string from recalled memories.
 
-        Returns an empty string if no memories are found.
+        Combines semantic recall (query-based) with recent memories
+        for proactive surfacing. Returns empty string if nothing found.
         """
-        memories = await self.recall(query)
-        if not memories:
+        import asyncio
+        semantic, recent = await asyncio.gather(
+            self.recall(query),
+            self.recall_recent(limit=3),
+        )
+
+        # Deduplicate: recent memories that aren't already in semantic results
+        semantic_set = set(semantic)
+        proactive = [m for m in recent if m not in semantic_set]
+
+        if not semantic and not proactive:
             return ""
 
-        lines = ["Background context about this user — use naturally when relevant, don't recite:"]
-        for memory in memories:
-            lines.append(f"- {memory}")
+        lines = []
+        if semantic:
+            lines.append("Background context about this user — use naturally when relevant, don't recite:")
+            for memory in semantic:
+                lines.append(f"- {memory}")
+
+        if proactive:
+            lines.append("")
+            lines.append(
+                "Recent facts you may weave in naturally if they add value "
+                "(don't force them — only mention if genuinely relevant to what the user said):"
+            )
+            for memory in proactive:
+                lines.append(f"- {memory}")
+
         return "\n".join(lines)

@@ -1,0 +1,8 @@
+<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <rect width="100" height="100" fill="#050505"/>
+  <polygon points="96,50 73,10 27,10 4,50 27,90 73,90"
+           fill="white" stroke="#222" stroke-width="4" stroke-linejoin="miter"/>
+  <text x="50" y="73" text-anchor="middle"
+        font-family="Georgia,'Times New Roman',serif"
+        font-size="62" fill="#e8131a">φ</text>
+</svg>

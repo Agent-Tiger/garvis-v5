@@ -16,6 +16,7 @@ _SYSTEM_PROMPT = """You are an intent classifier for a voice AI assistant. Class
 - calendar_read: questions about what's on the user's calendar, upcoming events, schedule, meetings (e.g. "what do I have today", "what's on my calendar this week", "when is my next meeting", "what do I have before noon")
 - calendar_write: requests to create, add, or schedule calendar events (e.g. "add a meeting with John tomorrow at 3pm", "block off Friday afternoon", "schedule a call with the team next week")
 - notion_search: questions about Notion pages, notes, wikis, or databases. Use when user asks to find or look up something in Notion (e.g. "find my meeting notes in Notion", "what does my project plan say", "look up the onboarding doc")
+- notion_write: requests to create, add to, or update Notion pages. Use when the user wants to create a new page, add notes, append content, or write something to Notion (e.g. "create a page in Notion about today's meeting", "add a note to my project plan", "write meeting notes in Notion", "put this in Notion")
 - slack_search: questions about Slack messages or channels. Use when user asks to find or look up Slack messages (e.g. "what did the team say about the launch in Slack", "find the message from John about the deadline", "check Slack for updates on the project")
 - slack_send: requests to post or send a message to a Slack channel (e.g. "send a message to the team channel", "post in #general that the meeting is cancelled", "message #dev about the bug")
 - general_conversation: everything else — explanations, opinions, creative tasks, general knowledge
@@ -56,6 +57,8 @@ Examples:
 "any meetings this week" → {"intent": "calendar_read", "entities": ["this_week"], "rephrased_queries": [], "gmail_filters": {}}
 "schedule a meeting with Sarah tomorrow at 2pm" → {"intent": "calendar_write", "entities": ["Sarah", "tomorrow", "2pm"], "rephrased_queries": [], "gmail_filters": {}}
 "find my project notes in Notion" → {"intent": "notion_search", "entities": ["project notes"], "rephrased_queries": ["project notes"], "gmail_filters": {}}
+"create a page in Notion about today's meeting" → {"intent": "notion_write", "entities": ["today's meeting"], "rephrased_queries": [], "gmail_filters": {}}
+"add a note about the deadline to my project plan in Notion" → {"intent": "notion_write", "entities": ["deadline", "project plan"], "rephrased_queries": [], "gmail_filters": {}}
 "what did the team say about the launch in Slack" → {"intent": "slack_search", "entities": ["launch"], "rephrased_queries": ["launch"], "gmail_filters": {}}
 "post in #general that standup is at 9am" → {"intent": "slack_send", "entities": ["general", "standup", "9am"], "rephrased_queries": [], "gmail_filters": {}}
 "explain quantum computing" → {"intent": "general_conversation", "entities": ["quantum computing"], "rephrased_queries": [], "gmail_filters": {}}"""
@@ -85,8 +88,9 @@ async def classify_intent(transcript: str, gemini_api_key: str) -> dict[str, Any
 
         response = await client.aio.models.generate_content(
             model="models/gemini-2.5-flash",
-            contents=f"{_SYSTEM_PROMPT}\n\nUser message: {transcript}",
+            contents=transcript,
             config=gtypes.GenerateContentConfig(
+                system_instruction=_SYSTEM_PROMPT,
                 response_mime_type="application/json",
                 temperature=0.0,
                 max_output_tokens=256,
@@ -115,6 +119,7 @@ async def classify_intent(transcript: str, gemini_api_key: str) -> dict[str, Any
             "calendar_read",
             "calendar_write",
             "notion_search",
+            "notion_write",
             "slack_search",
             "slack_send",
             "general_conversation",

@@ -53,7 +53,13 @@ class OAuthTokenManager:
                     "select": "access_token,refresh_token,expires_at",
                 },
             )
+            logger.info(
+                "get_valid_token: provider=%s user_id=%s status=%s rows=%s",
+                provider, user_id, res.status_code,
+                len(res.json()) if res.status_code == 200 else "err",
+            )
             if res.status_code != 200 or not res.json():
+                logger.warning("get_valid_token: no row found for provider=%s user_id=%s", provider, user_id)
                 return None
 
             row = res.json()[0]
@@ -61,20 +67,30 @@ class OAuthTokenManager:
             refresh_token: Optional[str] = row.get("refresh_token")
             expires_at_str: Optional[str] = row.get("expires_at")
 
+            logger.info(
+                "get_valid_token: provider=%s has_access_token=%s has_refresh_token=%s expires_at=%s",
+                provider, bool(access_token), bool(refresh_token), expires_at_str,
+            )
+
             # Check if expired (within 60s buffer)
             needs_refresh = False
             if expires_at_str:
                 try:
                     expires_at = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00"))
                     now = datetime.now(tz=timezone.utc)
-                    needs_refresh = (expires_at - now).total_seconds() < 60
-                except Exception:
+                    secs_left = (expires_at - now).total_seconds()
+                    needs_refresh = secs_left < 60
+                    logger.info("get_valid_token: provider=%s secs_left=%.0f needs_refresh=%s", provider, secs_left, needs_refresh)
+                except Exception as exc:
+                    logger.warning("get_valid_token: provider=%s expires_at parse error — %s", provider, exc)
                     needs_refresh = True
 
             if needs_refresh:
                 if not refresh_token or not client_id or not client_secret:
                     logger.warning(
-                        "%s: token expired and cannot refresh (missing creds)", provider
+                        "get_valid_token: provider=%s token expired, cannot refresh — "
+                        "refresh_token=%s client_id=%s client_secret=%s",
+                        provider, bool(refresh_token), bool(client_id), bool(client_secret),
                     )
                     return None
 
@@ -96,10 +112,7 @@ class OAuthTokenManager:
                 refresh_data = refresh_res.json()
                 access_token = refresh_data["access_token"]
                 new_expires_in: int = refresh_data.get("expires_in", 3600)
-                new_expires_at = datetime.now(tz=timezone.utc)
-                new_expires_at = new_expires_at.replace(
-                    second=new_expires_at.second + new_expires_in
-                )
+                new_expires_at = datetime.now(tz=timezone.utc) + timedelta(seconds=new_expires_in)
 
                 # Update row in Supabase
                 await client.patch(

@@ -7,10 +7,10 @@ DELETE /api/calendar/disconnect  → removes stored tokens
 """
 
 import logging
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote as url_quote
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
@@ -27,6 +27,45 @@ _SCOPES = (
     "https://www.googleapis.com/auth/calendar.readonly "
     "https://www.googleapis.com/auth/calendar.events"
 )
+
+
+# ── Background token exchange ──────────────────────────────────────────────────
+
+async def _exchange_and_store(
+    code: str,
+    user_id: str,
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+) -> None:
+    """Exchange auth code for token and store — runs after redirect fires."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            token_res = await client.post(
+                _TOKEN_URL,
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+        if token_res.status_code != 200:
+            logger.error("calendar: bg token exchange failed — %s", token_res.text)
+            return
+        token_data = token_res.json()
+        token_mgr = get_token_manager(settings)
+        await token_mgr.store_tokens(
+            user_id=user_id,
+            provider="calendar",
+            access_token=token_data["access_token"],
+            refresh_token=token_data.get("refresh_token"),
+            expires_in=token_data.get("expires_in", 3600),
+        )
+        logger.info("calendar: bg token stored for user_id=%s", user_id)
+    except Exception as exc:
+        logger.error("calendar: bg token exchange error — %s", exc)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -53,61 +92,35 @@ async def calendar_auth(x_user_id: str = Header(..., alias="x-user-id")):
 
 @router.get("/callback")
 async def calendar_callback(
+    background_tasks: BackgroundTasks,
     code: str = Query(...),
     state: str = Query(...),
     error: str | None = Query(None),
 ):
-    """Handle Google OAuth callback — exchange code for tokens."""
+    """Handle Google OAuth callback — redirect immediately, exchange token in background."""
     frontend_url = settings.FRONTEND_URL or "http://localhost:3000"
 
     if error:
-        return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason={error}")
+        return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason={url_quote(str(error))}")
 
     try:
         user_id = verify_state(state)
     except HTTPException:
         return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason=csrf")
 
-    logger.info("calendar/callback: storing token for user_id=%s", user_id)
+    if not settings.GMAIL_CLIENT_ID or not settings.GMAIL_CLIENT_SECRET or not settings.CALENDAR_REDIRECT_URI:
+        return RedirectResponse(f"{frontend_url}/settings?calendar=error&reason=not_configured")
 
-    if (
-        not settings.GMAIL_CLIENT_ID
-        or not settings.GMAIL_CLIENT_SECRET
-        or not settings.CALENDAR_REDIRECT_URI
-    ):
-        return RedirectResponse(
-            f"{frontend_url}/settings?calendar=error&reason=not_configured"
-        )
-
-    # Exchange code for tokens
-    async with httpx.AsyncClient(timeout=15) as client:
-        token_res = await client.post(
-            _TOKEN_URL,
-            data={
-                "code": code,
-                "client_id": settings.GMAIL_CLIENT_ID,
-                "client_secret": settings.GMAIL_CLIENT_SECRET,
-                "redirect_uri": settings.CALENDAR_REDIRECT_URI,
-                "grant_type": "authorization_code",
-            },
-        )
-
-    if token_res.status_code != 200:
-        logger.error("calendar callback: token exchange failed — %s", token_res.text)
-        return RedirectResponse(
-            f"{frontend_url}/settings?calendar=error&reason=token_exchange"
-        )
-
-    token_data = token_res.json()
-    token_mgr = get_token_manager(settings)
-    await token_mgr.store_tokens(
-        user_id=user_id,
-        provider="calendar",
-        access_token=token_data["access_token"],
-        refresh_token=token_data.get("refresh_token"),
-        expires_in=token_data.get("expires_in", 3600),
+    # Queue exchange + store — response fires immediately so OAuth provider doesn't timeout
+    background_tasks.add_task(
+        _exchange_and_store,
+        code,
+        user_id,
+        settings.GMAIL_CLIENT_ID,
+        settings.GMAIL_CLIENT_SECRET,
+        settings.CALENDAR_REDIRECT_URI,
     )
-
+    logger.info("calendar/callback: queued bg exchange for user_id=%s", user_id)
     return RedirectResponse(f"{frontend_url}/settings?calendar=connected")
 
 

@@ -8,10 +8,10 @@ DELETE /api/notion/disconnect  → removes stored tokens
 
 import base64
 import logging
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote as url_quote
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
@@ -23,6 +23,41 @@ router = APIRouter(prefix="/api/notion", tags=["notion"])
 
 _NOTION_AUTH_URL = "https://api.notion.com/v1/oauth/authorize"
 _TOKEN_URL = "https://api.notion.com/v1/oauth/token"
+
+
+# ── Background token exchange ──────────────────────────────────────────────────
+
+async def _exchange_and_store(code: str, user_id: str, credentials: str) -> None:
+    """Exchange auth code for token and store — runs after redirect fires."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            token_res = await client.post(
+                _TOKEN_URL,
+                headers={
+                    "Authorization": f"Basic {credentials}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": settings.NOTION_REDIRECT_URI,
+                },
+            )
+        if token_res.status_code != 200:
+            logger.error("notion: bg token exchange failed — %s", token_res.text)
+            return
+        access_token = token_res.json().get("access_token", "")
+        token_mgr = get_token_manager(settings)
+        await token_mgr.store_tokens(
+            user_id=user_id,
+            provider="notion",
+            access_token=access_token,
+            refresh_token=None,
+            expires_in=365 * 24 * 3600,
+        )
+        logger.info("notion: bg token stored for user_id=%s", user_id)
+    except Exception as exc:
+        logger.error("notion: bg token exchange error — %s", exc)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -47,16 +82,17 @@ async def notion_auth(x_user_id: str = Header(..., alias="x-user-id")):
 
 @router.get("/callback")
 async def notion_callback(
+    background_tasks: BackgroundTasks,
     code: str = Query(None),
     state: str = Query(None),
     error: str | None = Query(None),
 ):
-    """Handle Notion OAuth callback — exchange code for tokens."""
+    """Handle Notion OAuth callback — redirect immediately, exchange token in background."""
     frontend_url = settings.FRONTEND_URL or "http://localhost:3000"
 
     if error or not code or not state:
         reason = error or "missing_params"
-        return RedirectResponse(f"{frontend_url}/settings?notion=error&reason={reason}")
+        return RedirectResponse(f"{frontend_url}/settings?notion=error&reason={url_quote(str(reason))}")
 
     try:
         user_id = verify_state(state)
@@ -66,43 +102,13 @@ async def notion_callback(
     if not settings.NOTION_CLIENT_ID or not settings.NOTION_CLIENT_SECRET or not settings.NOTION_REDIRECT_URI:
         return RedirectResponse(f"{frontend_url}/settings?notion=error&reason=not_configured")
 
-    # Exchange code for token — Notion uses Basic auth
     credentials = base64.b64encode(
         f"{settings.NOTION_CLIENT_ID}:{settings.NOTION_CLIENT_SECRET}".encode()
     ).decode()
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        token_res = await client.post(
-            _TOKEN_URL,
-            headers={
-                "Authorization": f"Basic {credentials}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": settings.NOTION_REDIRECT_URI,
-            },
-        )
-
-    if token_res.status_code != 200:
-        logger.error("notion callback: token exchange failed — %s", token_res.text)
-        return RedirectResponse(f"{frontend_url}/settings?notion=error&reason=token_exchange")
-
-    token_data = token_res.json()
-    access_token = token_data.get("access_token", "")
-
-    token_mgr = get_token_manager(settings)
-    # Notion tokens don't expire — store with a far future expiry
-    await token_mgr.store_tokens(
-        user_id=user_id,
-        provider="notion",
-        access_token=access_token,
-        refresh_token=None,
-        expires_in=365 * 24 * 3600,  # 1 year placeholder
-    )
-
-    logger.info("notion/callback: stored token for user_id=%s", user_id)
+    # Queue exchange + store — response fires immediately so OAuth provider doesn't timeout
+    background_tasks.add_task(_exchange_and_store, code, user_id, credentials)
+    logger.info("notion/callback: queued bg exchange for user_id=%s", user_id)
     return RedirectResponse(f"{frontend_url}/settings?notion=connected")
 
 
@@ -118,6 +124,5 @@ async def notion_status(x_user_id: str = Header(..., alias="x-user-id")):
 async def notion_disconnect(x_user_id: str = Header(..., alias="x-user-id")):
     """Disconnect Notion — delete stored tokens."""
     token_mgr = get_token_manager(settings)
-    # Notion doesn't have a standard revoke endpoint
     await token_mgr.delete_tokens(x_user_id, "notion")
     return JSONResponse({"disconnected": True})

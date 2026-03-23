@@ -4,20 +4,6 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-# Plan limits
-PLANS = {
-    "free": {
-        "voice_seconds_limit": 1200,    # 20 min/day
-        "doc_limit": 3,                  # 3 documents
-        "reset_interval": "daily",
-    },
-    "pro": {
-        "voice_seconds_limit": 18000,   # 300 min/month
-        "doc_limit": 50,
-        "reset_interval": "monthly",
-    },
-}
-
 
 async def _get_async_client(supabase_url: str, supabase_key: str):
     """Create a Supabase async client. Returns None if credentials missing."""
@@ -128,17 +114,10 @@ async def increment_voice_usage(user_id: str, seconds: int, supabase_url: str, s
         client = await _get_async_client(supabase_url, supabase_key)
         if client is None:
             return
-        # Try atomic RPC first, fall back to read-modify-write
-        try:
-            await client.rpc(
-                "increment_voice_seconds",
-                {"p_user_id": user_id, "p_seconds": seconds},
-            ).execute()
-        except Exception:
-            # Fallback: read-modify-write
-            result = await client.table("user_plans").select("voice_seconds_used").eq("user_id", user_id).maybe_single().execute()
-            current = result.data.get("voice_seconds_used", 0) if (result and result.data) else 0
-            await client.table("user_plans").update({"voice_seconds_used": current + seconds}).eq("user_id", user_id).execute()
+        await client.rpc(
+            "increment_voice_seconds",
+            {"p_user_id": user_id, "p_seconds": seconds},
+        ).execute()
     except Exception as exc:
         logger.debug("increment_voice_usage: %s", exc)
 
@@ -180,50 +159,3 @@ async def increment_doc_count(user_id: str, supabase_url: str, supabase_key: str
         logger.debug("increment_doc_count: %s", exc)
 
 
-async def upgrade_user_to_pro(
-    user_id: str,
-    stripe_customer_id: str,
-    stripe_sub_id: str,
-    supabase_url: str,
-    supabase_key: str,
-) -> None:
-    """Called from billing webhook when user subscribes to Pro."""
-    if not supabase_url or not supabase_key:
-        return
-    try:
-        client = await _get_async_client(supabase_url, supabase_key)
-        if client is None:
-            return
-        await client.table("user_plans").upsert({
-            "user_id": user_id,
-            "plan": "pro",
-            "stripe_customer_id": stripe_customer_id,
-            "stripe_sub_id": stripe_sub_id,
-            "voice_seconds_limit": 18000,
-            "doc_limit": 50,
-            "reset_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, on_conflict="user_id").execute()
-        logger.info("Upgraded user %s to pro", user_id)
-    except Exception as exc:
-        logger.error("upgrade_user_to_pro failed: %s", exc)
-
-
-async def downgrade_user_to_free(user_id: str, supabase_url: str, supabase_key: str) -> None:
-    """Called from billing webhook when subscription ends."""
-    if not supabase_url or not supabase_key:
-        return
-    try:
-        client = await _get_async_client(supabase_url, supabase_key)
-        if client is None:
-            return
-        await client.table("user_plans").update({
-            "plan": "free",
-            "stripe_sub_id": None,
-            "voice_seconds_limit": 1200,
-            "doc_limit": 3,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }).eq("user_id", user_id).execute()
-        logger.info("Downgraded user %s to free", user_id)
-    except Exception as exc:
-        logger.error("downgrade_user_to_free failed: %s", exc)

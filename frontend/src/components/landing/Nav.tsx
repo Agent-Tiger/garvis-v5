@@ -21,16 +21,25 @@ export default function Nav() {
       <Link
         href="/"
         style={{
-          fontFamily: "'Instrument Serif', serif",
-          fontSize: "1.25rem",
-          fontWeight: 400,
-          color: "var(--text)",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.5rem",
           textDecoration: "none",
-          letterSpacing: "0.01em",
           flexShrink: 0,
         }}
       >
-        Garvis
+        <img src="/logo.png" alt="Garvis" style={{ width: "28px", height: "28px", display: "block" }} />
+        <span
+          style={{
+            fontFamily: "'Instrument Serif', serif",
+            fontSize: "1.25rem",
+            fontWeight: 400,
+            color: "var(--text)",
+            letterSpacing: "0.01em",
+          }}
+        >
+          Garvis
+        </span>
       </Link>
 
       {/* Center anchor links */}

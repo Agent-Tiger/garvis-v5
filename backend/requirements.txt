@@ -25,9 +25,6 @@ psycopg2-binary
 # Phase 5 — financial data (optional)
 polygon-api-client
 
-# Phase 6 — billing (optional)
-stripe
-
 # New integrations
 google-api-python-client
 notion-client

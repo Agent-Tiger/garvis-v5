@@ -7,10 +7,10 @@ DELETE /api/slack/disconnect  → removes stored tokens and revokes
 """
 
 import logging
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote as url_quote
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config.settings import settings
@@ -26,6 +26,49 @@ _REVOKE_URL = "https://slack.com/api/auth.revoke"
 
 # User scopes needed for search + read
 _USER_SCOPES = "search:read channels:read channels:history"
+
+
+# ── Background token exchange ──────────────────────────────────────────────────
+
+async def _exchange_and_store(
+    code: str,
+    user_id: str,
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+) -> None:
+    """Exchange auth code for token and store — runs after redirect fires."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            token_res = await client.post(
+                _TOKEN_URL,
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                },
+            )
+        if token_res.status_code != 200:
+            logger.error("slack: bg token exchange HTTP error — %s", token_res.text)
+            return
+        token_data = token_res.json()
+        if not token_data.get("ok"):
+            logger.error("slack: bg token exchange failed — %s", token_data.get("error"))
+            return
+        authed_user = token_data.get("authed_user", {})
+        access_token = authed_user.get("access_token") or token_data.get("access_token", "")
+        token_mgr = get_token_manager(settings)
+        await token_mgr.store_tokens(
+            user_id=user_id,
+            provider="slack",
+            access_token=access_token,
+            refresh_token=None,
+            expires_in=365 * 24 * 3600,
+        )
+        logger.info("slack: bg token stored for user_id=%s", user_id)
+    except Exception as exc:
+        logger.error("slack: bg token exchange error — %s", exc)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -49,16 +92,17 @@ async def slack_auth(x_user_id: str = Header(..., alias="x-user-id")):
 
 @router.get("/callback")
 async def slack_callback(
+    background_tasks: BackgroundTasks,
     code: str = Query(None),
     state: str = Query(None),
     error: str | None = Query(None),
 ):
-    """Handle Slack OAuth callback — exchange code for tokens."""
+    """Handle Slack OAuth callback — redirect immediately, exchange token in background."""
     frontend_url = settings.FRONTEND_URL or "http://localhost:3000"
 
     if error or not code or not state:
         reason = error or "missing_params"
-        return RedirectResponse(f"{frontend_url}/settings?slack=error&reason={reason}")
+        return RedirectResponse(f"{frontend_url}/settings?slack=error&reason={url_quote(str(reason))}")
 
     try:
         user_id = verify_state(state)
@@ -68,42 +112,16 @@ async def slack_callback(
     if not settings.SLACK_CLIENT_ID or not settings.SLACK_CLIENT_SECRET or not settings.SLACK_REDIRECT_URI:
         return RedirectResponse(f"{frontend_url}/settings?slack=error&reason=not_configured")
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        token_res = await client.post(
-            _TOKEN_URL,
-            data={
-                "code": code,
-                "client_id": settings.SLACK_CLIENT_ID,
-                "client_secret": settings.SLACK_CLIENT_SECRET,
-                "redirect_uri": settings.SLACK_REDIRECT_URI,
-            },
-        )
-
-    if token_res.status_code != 200:
-        logger.error("slack callback: token exchange HTTP error — %s", token_res.text)
-        return RedirectResponse(f"{frontend_url}/settings?slack=error&reason=token_exchange")
-
-    token_data = token_res.json()
-    if not token_data.get("ok"):
-        error_code = token_data.get("error", "unknown")
-        logger.error("slack callback: token exchange failed — %s", error_code)
-        return RedirectResponse(f"{frontend_url}/settings?slack=error&reason={error_code}")
-
-    # Slack v2: user token is under authed_user.access_token
-    authed_user = token_data.get("authed_user", {})
-    access_token = authed_user.get("access_token") or token_data.get("access_token", "")
-
-    token_mgr = get_token_manager(settings)
-    # Slack user tokens don't expire
-    await token_mgr.store_tokens(
-        user_id=user_id,
-        provider="slack",
-        access_token=access_token,
-        refresh_token=None,
-        expires_in=365 * 24 * 3600,  # 1 year placeholder
+    # Queue exchange + store — response fires immediately so OAuth provider doesn't timeout
+    background_tasks.add_task(
+        _exchange_and_store,
+        code,
+        user_id,
+        settings.SLACK_CLIENT_ID,
+        settings.SLACK_CLIENT_SECRET,
+        settings.SLACK_REDIRECT_URI,
     )
-
-    logger.info("slack/callback: stored token for user_id=%s", user_id)
+    logger.info("slack/callback: queued bg exchange for user_id=%s", user_id)
     return RedirectResponse(f"{frontend_url}/settings?slack=connected")
 
 

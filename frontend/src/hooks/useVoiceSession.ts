@@ -5,6 +5,7 @@ import type { Citation, PipelineState, TranscriptEntry } from "@/types";
 import { VoiceActivityDetector } from "@/lib/voice/vad";
 import { validateAudio, isWebAudioSupported } from "@/lib/voice/audioAnalysis";
 import { BACKEND_URL, getUserId } from "@/lib/utils";
+import { supabase } from "@/lib/supabase";
 
 export function useVoiceSession() {
   const [pipelineState, setPipelineState] = useState<PipelineState>("idle");
@@ -12,7 +13,7 @@ export function useVoiceSession() {
   const [isRecording, setIsRecording] = useState(false);
   const [micAnalyserNode, setMicAnalyserNode] = useState<AnalyserNode | null>(null);
   const [citations, setCitations] = useState<Citation[]>([]);
-  const [ttsProvider, setTtsProvider] = useState<"cartesia" | "elevenlabs">("cartesia");
+  const [ttsProvider, setTtsProvider] = useState<"cartesia" | "elevenlabs">("elevenlabs");
 
   // Hands-free mode state
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
@@ -181,9 +182,6 @@ export function useVoiceSession() {
       setMicAnalyserNode(analyser);
     }
 
-    // Rotate session ID per utterance so stale SSE responses can be identified
-    sessionIdRef.current = crypto.randomUUID();
-
     chunksRef.current = [];
     const recorder = new MediaRecorder(stream);
 
@@ -214,15 +212,22 @@ export function useVoiceSession() {
       const blob = new Blob(chunksRef.current, { type: "audio/webm" });
       const form = new FormData();
       form.append("audio",        blob, "audio.webm");
-      form.append("history",      JSON.stringify(historyRef.current.slice(-20)));
       form.append("user_id",      userIdRef.current);
       form.append("session_id",   sessionIdRef.current);
       form.append("tts_provider", ttsProvider);
+
+      // Get auth token if user is signed in
+      const { data: { session: authSession } } = await supabase.auth.getSession();
+      const authHeaders: Record<string, string> = {};
+      if (authSession?.access_token) {
+        authHeaders["Authorization"] = `Bearer ${authSession.access_token}`;
+      }
 
       try {
         const res = await fetch(`${BACKEND_URL}/api/voice/stream`, {
           method: "POST",
           body: form,
+          headers: authHeaders,
         });
 
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -248,18 +253,9 @@ export function useVoiceSession() {
                 setPipelineState("idle");
               } else if (event.type === "transcript") {
                 addEntry("user", event.text);
-                historyRef.current.push({ role: "user", parts: [{ text: event.text }] });
               } else if (event.type === "response") {
                 if (event.text) {
                   addEntry("assistant", event.text);
-                  // Store function call/response turns before the model text turn.
-                  // This keeps the Gemini history structure intact so follow-up
-                  // email questions ("read me the second one", "reply to that")
-                  // work without re-fetching — the email data is already in context.
-                  if (Array.isArray(event.function_turns) && event.function_turns.length > 0) {
-                    historyRef.current.push(...event.function_turns);
-                  }
-                  historyRef.current.push({ role: "model", parts: [{ text: event.text }] });
                 }
                 setCitations(Array.isArray(event.citations) ? event.citations : []);
               } else if (event.type === "audio_chunk") {
@@ -405,6 +401,49 @@ export function useVoiceSession() {
     if (isRecording) stopRecording();
   }, [isRecording, stopRecording]);
 
+  // ─── Session management ────────────────────────────────────────────────
+
+  const clearConversation = useCallback(() => {
+    const newId = crypto.randomUUID();
+    sessionIdRef.current = newId;
+    localStorage.setItem("garvis_session_id", newId);
+    historyRef.current = [];
+    setTranscript([]);
+    setCitations([]);
+    stopTtsPlayback();
+    setPipelineState("idle");
+  }, [stopTtsPlayback]);
+
+  const loadSession = useCallback(async (targetSessionId: string) => {
+    sessionIdRef.current = targetSessionId;
+    localStorage.setItem("garvis_session_id", targetSessionId);
+    historyRef.current = [];
+    setTranscript([]);
+    setCitations([]);
+
+    try {
+      const userId = getUserId();
+      const res = await fetch(
+        `${BACKEND_URL}/api/session/history?session_id=${targetSessionId}&user_id=${userId}&limit=20`
+      );
+      const data = await res.json();
+      if (data.turns && data.turns.length > 0) {
+        const rebuilt: object[] = [];
+        for (const turn of data.turns) {
+          if (turn.user) rebuilt.push({ role: "user", parts: [{ text: turn.user }] });
+          if (turn.assistant) rebuilt.push({ role: "model", parts: [{ text: turn.assistant }] });
+        }
+        historyRef.current = rebuilt;
+        for (const turn of data.turns) {
+          if (turn.user) addEntry("user", turn.user);
+          if (turn.assistant) addEntry("assistant", turn.assistant);
+        }
+      }
+    } catch {
+      // silent fail
+    }
+  }, [addEntry, stopTtsPlayback]);
+
   return {
     pipelineState,
     transcript,
@@ -421,5 +460,9 @@ export function useVoiceSession() {
     enableHandsFree,
     disableHandsFree,
     vadAnalyserNode,
+    // Session management
+    sessionId: sessionIdRef.current,
+    clearConversation,
+    loadSession,
   };
 }

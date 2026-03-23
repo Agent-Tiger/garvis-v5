@@ -75,7 +75,8 @@ export default function LoginPage() {
         />
 
         {/* Top: wordmark */}
-        <div style={{ position: "relative", zIndex: 1 }}>
+        <div style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: "0.625rem" }}>
+          <img src="/logo.png" alt="Garvis" style={{ width: "32px", height: "32px", display: "block" }} />
           <span
             style={{
               fontFamily: "'Instrument Serif', serif",

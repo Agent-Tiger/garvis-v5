@@ -7,9 +7,11 @@ import { StatusIndicator } from "./StatusIndicator";
 import { VoiceButton } from "./VoiceButton";
 import { TranscriptPanel } from "@/components/TranscriptPanel";
 import { SourceDrawer } from "@/components/SourceDrawer";
+import { SessionHistory } from "@/components/chat/SessionHistory";
 
 export function VoiceInterface() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const {
     pipelineState,
@@ -26,6 +28,9 @@ export function VoiceInterface() {
     enableHandsFree,
     disableHandsFree,
     vadAnalyserNode,
+    sessionId,
+    clearConversation,
+    loadSession,
   } = useVoiceSession();
 
   const isListening    = pipelineState === "listening" || isRecording;
@@ -49,6 +54,48 @@ export function VoiceInterface() {
         overflow: "hidden",
       }}
     >
+      {/* ── Session history sidebar ──────────────────── */}
+      <SessionHistory
+        currentSessionId={sessionId}
+        onSelectSession={loadSession}
+        onNewSession={clearConversation}
+        isOpen={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+      />
+
+      {/* ── History toggle button ────────────────────── */}
+      <button
+        onClick={() => setHistoryOpen(true)}
+        style={{
+          position: "fixed",
+          top: "60px",
+          left: "0.75rem",
+          zIndex: 50,
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: "var(--radius)",
+          padding: "0.375rem 0.625rem",
+          color: "var(--text3)",
+          fontFamily: "'Space Mono', monospace",
+          fontSize: "0.75rem",
+          cursor: "pointer",
+          transition: "color 0.15s, border-color 0.15s",
+          lineHeight: 1,
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.color = "var(--gold)";
+          e.currentTarget.style.borderColor = "var(--gold-dim)";
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.color = "var(--text3)";
+          e.currentTarget.style.borderColor = "var(--border)";
+        }}
+        aria-label="Open session history"
+        title="Session history"
+      >
+        &#9776;
+      </button>
+
       {/* ── Conversation area ─────────────────────────── */}
       <div style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
         {transcript.length === 0 ? (

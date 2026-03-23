@@ -32,15 +32,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Link
           href="/chat"
           style={{
-            fontFamily: "'Instrument Serif', serif",
-            fontSize: "1.1rem",
-            fontWeight: 400,
-            color: "var(--text)",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
             textDecoration: "none",
-            letterSpacing: "0.01em",
           }}
         >
-          Garvis
+          <img src="/logo.png" alt="Garvis" style={{ width: "26px", height: "26px", display: "block" }} />
+          <span
+            style={{
+              fontFamily: "'Instrument Serif', serif",
+              fontSize: "1.1rem",
+              fontWeight: 400,
+              color: "var(--text)",
+              letterSpacing: "0.01em",
+            }}
+          >
+            Garvis
+          </span>
         </Link>
 
         {/* Nav links */}

@@ -9,8 +9,13 @@ lives in the conversation history — so follow-up questions work naturally:
           → function_call + function_response stored in history
   Turn 2: "Read me the second one"
           → Gemini sees email list in history, calls fetch_emails with read mode
-  Turn 3: "Reply to that"
-          → Gemini has full thread context, composes reply
+  Turn 3: "Reply to that saying I'll be there"
+          → Gemini may call fetch_emails to find the thread, then send_email to reply
+          → multi-pass flow (fetch → send) handled automatically
+
+The send_email function supports both new emails and replies. The function
+declaration instructs Gemini to confirm with the user before actually sending —
+critical for voice where the user needs to hear the draft read back first.
 """
 
 from __future__ import annotations
@@ -75,10 +80,62 @@ _FETCH_EMAILS_DECL = gtypes.FunctionDeclaration(
     ),
 )
 
-GMAIL_TOOL = gtypes.Tool(function_declarations=[_FETCH_EMAILS_DECL])
+_SEND_EMAIL_DECL = gtypes.FunctionDeclaration(
+    name="send_email",
+    description=(
+        "Send an email from the user's Gmail account, or reply to an existing thread. "
+        "IMPORTANT: Only call this AFTER Garvis has confirmed the email details with "
+        "the user and they have said yes or confirmed. For voice, Garvis MUST read "
+        "back the details — recipient, subject, body summary — and ask 'shall I send it?' "
+        "or 'want me to send that?' before calling this function. "
+        "Never send an email without explicit user confirmation.\n\n"
+        "For replies: first call fetch_emails to find the thread, then use the "
+        "reply_to_message_id from the search results to thread the reply correctly."
+    ),
+    parameters=gtypes.Schema(
+        type=gtypes.Type.OBJECT,
+        properties={
+            "to": gtypes.Schema(
+                type=gtypes.Type.STRING,
+                description=(
+                    "Recipient email address(es). For multiple recipients, "
+                    "separate with commas: 'alice@example.com, bob@example.com'. "
+                    "If the user only says a name (e.g. 'Sarah'), check conversation "
+                    "history for her email address from a previous fetch_emails result."
+                ),
+            ),
+            "subject": gtypes.Schema(
+                type=gtypes.Type.STRING,
+                description=(
+                    "Email subject line. For replies, prefix with 'Re: ' followed "
+                    "by the original subject from the thread."
+                ),
+            ),
+            "body": gtypes.Schema(
+                type=gtypes.Type.STRING,
+                description=(
+                    "The email body text. Write naturally as the user would — "
+                    "no formal headers or signatures unless the user asked for them. "
+                    "Keep it concise and conversational."
+                ),
+            ),
+            "reply_to_message_id": gtypes.Schema(
+                type=gtypes.Type.STRING,
+                description=(
+                    "Optional. The Gmail message ID to reply to, from a previous "
+                    "fetch_emails result. Include this to thread the reply correctly. "
+                    "Omit for new emails (not replies)."
+                ),
+            ),
+        },
+        required=["to", "subject", "body"],
+    ),
+)
+
+GMAIL_TOOL = gtypes.Tool(function_declarations=[_FETCH_EMAILS_DECL, _SEND_EMAIL_DECL])
 
 
-# ── Function executor ─────────────────────────────────────────────────────────
+# ── Function executors ────────────────────────────────────────────────────────
 
 async def _execute_fetch_emails(args: dict[str, Any], user_id: str, settings) -> str:
     """Execute a fetch_emails function call. Returns the email content string."""
@@ -105,7 +162,56 @@ async def _execute_fetch_emails(args: dict[str, Any], user_id: str, settings) ->
     return result.content
 
 
-# ── Two-pass Gemini call ──────────────────────────────────────────────────────
+async def _execute_send_email(args: dict[str, Any], user_id: str, settings) -> str:
+    """Execute a send_email function call. Sends via Gmail API and returns result string."""
+    from app.tools import gmail as _gmail
+
+    to = args.get("to", "")
+    subject = args.get("subject", "")
+    body = args.get("body", "")
+    reply_to_message_id = args.get("reply_to_message_id")
+
+    logger.info(
+        "gmail_function: send_email to=%r subject=%r reply_to=%r",
+        to, subject, reply_to_message_id,
+    )
+
+    result = await _gmail.gmail_confirm_send(
+        to=to,
+        subject=subject,
+        body=body,
+        user_id=user_id,
+        client_id=settings.GMAIL_CLIENT_ID,
+        client_secret=settings.GMAIL_CLIENT_SECRET,
+        supabase_url=settings.SUPABASE_URL,
+        supabase_key=settings.SUPABASE_KEY,
+        thread_id=reply_to_message_id,
+    )
+    return result.content
+
+
+async def _dispatch(fc, user_id: str, settings) -> str:
+    """Dispatch a function call to the correct executor."""
+    name = fc.name
+    args = dict(fc.args)
+    if name == "fetch_emails":
+        return await _execute_fetch_emails(args, user_id, settings)
+    if name == "send_email":
+        return await _execute_send_email(args, user_id, settings)
+    logger.warning("gmail_function: unknown function call %r — ignoring", name)
+    return f"[Unknown function: {name}]"
+
+
+def _extract_fc(resp):
+    """Return the first function_call found in a Gemini response, or None."""
+    for candidate in resp.candidates or []:
+        for part in candidate.content.parts or []:
+            if getattr(part, "function_call", None):
+                return part.function_call
+    return None
+
+
+# ── Multi-pass Gemini call ───────────────────────────────────────────────────
 
 async def run_with_gmail(
     contents: list[dict],
@@ -114,17 +220,27 @@ async def run_with_gmail(
     settings,
     gemini_client,
 ) -> tuple[str, list[dict]]:
-    """Run Gemini with the Gmail fetch_emails tool available.
+    """Run Gemini with Gmail tools available (fetch_emails, send_email).
 
-    Pass 1: Gemini decides whether it needs email data and what to fetch.
-    Pass 2: If a function call was made, execute it and let Gemini generate
-            its final response with the real email data.
+    Pass 1: Gemini decides whether it needs email data and which function to call.
+    Pass 2: If a function call was made, execute it and send results back to Gemini.
+            Gemini may then make a second function call (e.g. fetch → send for replies).
+    Pass 3: If Pass 2 response also contains a function call (the fetch→send
+            pattern), execute it and generate the final spoken response.
+
+    Common flows:
+      - "What are my latest emails?" → fetch_emails (one pass)
+      - "Send an email to john@x.com about lunch" → Gemini confirms first (text),
+        then on user "yes" → send_email (one pass)
+      - "Reply to Sarah's email saying I'll be there" → fetch_emails to find thread,
+        then send_email to reply (two function calls, three passes)
 
     Returns:
         (response_text, function_turns)
 
-    function_turns is a list of two history entries:
-        [model_fc_turn, user_fr_turn]
+    function_turns is a flat list of all history entries produced by function
+    calls in this session, e.g.:
+        [model_fc1_turn, user_fr1_turn, model_fc2_turn, user_fr2_turn]
 
     These MUST be stored in conversation history (historyRef on the frontend)
     so that follow-up questions can reference the fetched emails. If Gemini
@@ -136,7 +252,7 @@ async def run_with_gmail(
         thinking_config=gtypes.ThinkingConfig(thinking_budget=0),
     )
 
-    # ── Pass 1: give Gemini the tool, let it decide ───────────────────────────
+    # ── Pass 1: give Gemini both tools, let it decide ─────────────────────────
     resp1 = await gemini_client.aio.models.generate_content(
         model="models/gemini-2.5-flash",
         contents=contents,
@@ -152,45 +268,78 @@ async def run_with_gmail(
         ),
     )
 
-    # Extract function call if present
-    fc = None
-    for candidate in resp1.candidates or []:
-        for part in candidate.content.parts or []:
-            if getattr(part, "function_call", None):
-                fc = part.function_call
-                break
-        if fc:
-            break
+    fc1 = _extract_fc(resp1)
 
-    if fc is None:
+    if fc1 is None:
         # Gemini answered without needing email data (e.g. follow-up on prior context)
         logger.info("gmail_function: no function call — Gemini answered from history")
         return (resp1.text or "").strip(), []
 
-    # ── Execute fetch_emails ──────────────────────────────────────────────────
-    email_content = await _execute_fetch_emails(dict(fc.args), user_id, settings)
+    # ── Execute Pass 1 function call ─────────────────────────────────────────
+    content1 = await _dispatch(fc1, user_id, settings)
 
-    # Build the two history turns that represent this exchange.
-    # Storing these in conversation history is what enables multi-turn email
-    # references: "read me the second one", "reply to that", etc.
-    fc_turn = {
+    fc1_turn = {
         "role": "model",
-        "parts": [{"functionCall": {"name": fc.name, "args": dict(fc.args)}}],
+        "parts": [{"functionCall": {"name": fc1.name, "args": dict(fc1.args)}}],
     }
-    fr_turn = {
+    fr1_turn = {
         "role": "user",
-        "parts": [{"functionResponse": {"name": fc.name, "response": {"content": email_content}}}],
+        "parts": [{"functionResponse": {"name": fc1.name, "response": {"content": content1}}}],
     }
 
-    # ── Pass 2: generate final spoken response with email data ────────────────
+    function_turns: list[dict] = [fc1_turn, fr1_turn]
+
+    # ── Pass 2: send result back, Gemini may answer or make a second call ─────
     resp2 = await gemini_client.aio.models.generate_content(
         model="models/gemini-2.5-flash",
-        contents=contents + [fc_turn, fr_turn],
+        contents=contents + function_turns,
+        config=gtypes.GenerateContentConfig(
+            system_instruction=system,
+            tools=[GMAIL_TOOL],
+            tool_config=gtypes.ToolConfig(
+                function_calling_config=gtypes.FunctionCallingConfig(
+                    mode=gtypes.FunctionCallingConfigMode.AUTO,
+                )
+            ),
+            **_shared,
+        ),
+    )
+
+    fc2 = _extract_fc(resp2)
+
+    if fc2 is None:
+        # Gemini answered after the first tool call — single-step complete
+        logger.info("gmail_function: single function call complete (%s)", fc1.name)
+        return (resp2.text or "").strip(), function_turns
+
+    # ── Execute Pass 2 function call (fetch→send pattern) ────────────────────
+    logger.info(
+        "gmail_function: second function call detected (%s) — executing Pass 3",
+        fc2.name,
+    )
+
+    content2 = await _dispatch(fc2, user_id, settings)
+
+    fc2_turn = {
+        "role": "model",
+        "parts": [{"functionCall": {"name": fc2.name, "args": dict(fc2.args)}}],
+    }
+    fr2_turn = {
+        "role": "user",
+        "parts": [{"functionResponse": {"name": fc2.name, "response": {"content": content2}}}],
+    }
+
+    function_turns.extend([fc2_turn, fr2_turn])
+
+    # ── Pass 3: final spoken response with all Gmail data in context ──────────
+    resp3 = await gemini_client.aio.models.generate_content(
+        model="models/gemini-2.5-flash",
+        contents=contents + function_turns,
         config=gtypes.GenerateContentConfig(
             system_instruction=system,
             **_shared,
         ),
     )
 
-    logger.info("gmail_function: two-pass complete, function_turns stored")
-    return (resp2.text or "").strip(), [fc_turn, fr_turn]
+    logger.info("gmail_function: three-pass complete (%s→%s), all function_turns stored", fc1.name, fc2.name)
+    return (resp3.text or "").strip(), function_turns

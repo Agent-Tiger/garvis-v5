@@ -35,7 +35,7 @@ class SessionMemory:
     def _key(self) -> str:
         return f"session:{self.session_id}:turns"
 
-    async def save_turn(self, user_text: str, assistant_text: str) -> None:
+    async def save_turn(self, user_text: str, assistant_text: str, user_id: str | None = None) -> None:
         """Append a conversation turn to the session history."""
         if self._redis is None:
             return
@@ -50,6 +50,22 @@ class SessionMemory:
         try:
             await self._redis.rpush(self._key, turn)
             await self._redis.expire(self._key, _TTL_SECONDS)
+
+            # Track session in user's session index for history sidebar
+            if user_id:
+                import time
+                idx_key = f"sessions:{user_id}"
+                await self._redis.zadd(idx_key, {self.session_id: time.time()})
+                await self._redis.expire(idx_key, _TTL_SECONDS * 7)  # 7 day index TTL
+
+                # Store first message as session preview (only if not already set)
+                meta_key = f"session_meta:{self.session_id}"
+                existing = await self._redis.hget(meta_key, "preview")
+                if not existing:
+                    preview = user_text[:80] if user_text else "Voice session"
+                    await self._redis.hset(meta_key, "preview", preview)
+                    await self._redis.hset(meta_key, "user_id", user_id)
+                    await self._redis.expire(meta_key, _TTL_SECONDS * 7)
         except Exception as exc:
             logger.warning("SessionMemory.save_turn: Redis error — %s", exc)
 
@@ -77,6 +93,32 @@ class SessionMemory:
             return turns
         except Exception as exc:
             logger.warning("SessionMemory.get_turns: Redis error — %s", exc)
+            return []
+
+    async def save_gemini_history(self, history: list) -> None:
+        """Persist the full Gemini-format conversation history to Redis. TTL: 24h."""
+        if self._redis is None:
+            return
+        try:
+            await self._redis.set(
+                f"session:{self.session_id}:gemini_history",
+                json.dumps(history),
+                ex=_TTL_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning("SessionMemory.save_gemini_history: Redis error — %s", exc)
+
+    async def get_gemini_history(self) -> list:
+        """Load the full Gemini-format conversation history from Redis."""
+        if self._redis is None:
+            return []
+        try:
+            raw = await self._redis.get(f"session:{self.session_id}:gemini_history")
+            if raw:
+                return json.loads(raw)
+            return []
+        except Exception as exc:
+            logger.warning("SessionMemory.get_gemini_history: Redis error — %s", exc)
             return []
 
     async def clear(self) -> None:

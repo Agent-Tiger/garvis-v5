@@ -19,16 +19,19 @@ export default function Footer() {
         }}
       >
         {/* Wordmark */}
-        <span
-          style={{
-            fontFamily: "'Instrument Serif', serif",
-            fontSize: "1.3rem",
-            fontWeight: 400,
-            color: "var(--text)",
-            letterSpacing: "0.01em",
-          }}
-        >
-          Garvis
+        <span style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <img src="/logo.png" alt="Garvis" style={{ width: "26px", height: "26px", display: "block" }} />
+          <span
+            style={{
+              fontFamily: "'Instrument Serif', serif",
+              fontSize: "1.3rem",
+              fontWeight: 400,
+              color: "var(--text)",
+              letterSpacing: "0.01em",
+            }}
+          >
+            Garvis
+          </span>
         </span>
 
         {/* Nav links */}

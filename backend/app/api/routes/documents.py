@@ -73,6 +73,26 @@ async def upload_document(
         logger.error("documents/upload: file read failed — %s", exc)
         raise HTTPException(status_code=400, detail=f"Could not read uploaded file: {exc}")
 
+    # C-4: File size limit
+    if len(file_bytes) > 20 * 1024 * 1024:
+        return {"error": "file_too_large", "message": "File must be under 20 MB"}
+
+    # M-4: Log unknown file types by magic bytes (conservative — don't reject yet)
+    _ALLOWED_MAGIC = {
+        b"%PDF": "pdf",
+        b"PK\x03\x04": "docx",
+        b"PK\x05\x06": "docx",
+    }
+    is_known_type = any(file_bytes[:len(m)] == m for m in _ALLOWED_MAGIC)
+    content_type_header = file.content_type or ""
+    if not is_known_type and "text" not in content_type_header:
+        logger.warning(
+            "documents/upload: unknown file type — content_type=%s size=%d filename=%s",
+            content_type_header,
+            len(file_bytes),
+            filename,
+        )
+
     # 2. Parse text from document
     try:
         text = await parse_document(file_bytes, filename)

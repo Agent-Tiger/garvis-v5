@@ -2,8 +2,11 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request as StarletteRequest
 
-from app.api.routes import health, voice, documents, billing, gmail, calendar, notion, slack
+from app.api.routes import health, voice, documents, gmail, calendar, notion, slack
+from app.config.settings import settings
 
 logging.basicConfig(
     level=logging.INFO,
@@ -13,20 +16,38 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Garvis API")
 
-# CORS — open for development; tighten for production
+# CORS — restricted to the configured frontend URL
+_CORS_ORIGINS = list({
+    settings.FRONTEND_URL,
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+})
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_CORS_ORIGINS,
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: StarletteRequest, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "microphone=(self), camera=()"
+        return response
+
+app.add_middleware(SecurityHeadersMiddleware)
+
 # Routers
 app.include_router(voice.router)                   # POST /api/voice
 app.include_router(health.router, prefix="/api")   # GET /api/health
 app.include_router(documents.router)               # POST /api/documents/upload
-app.include_router(billing.router)                 # POST /api/billing/checkout, GET /api/billing/plans
 app.include_router(gmail.router)                   # GET /api/gmail/auth, /callback, /status, DELETE /disconnect
 app.include_router(calendar.router)               # GET /api/calendar/*
 app.include_router(notion.router)                 # GET /api/notion/*
