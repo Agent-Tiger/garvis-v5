@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Garvis API")
 
-# CORS — restricted to the configured frontend URL
+# CORS — allow configured frontend + localhost + any Vercel preview URL
 _CORS_ORIGINS = list({
     settings.FRONTEND_URL,
     "http://localhost:3000",
@@ -26,7 +26,7 @@ _CORS_ORIGINS = list({
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_CORS_ORIGINS,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?|https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
