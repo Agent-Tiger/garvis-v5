@@ -40,6 +40,8 @@ export default function Footer() {
             { label: "Features", href: "#features" },
             { label: "Pricing",  href: "#pricing"  },
             { label: "Sign in",  href: "/login"     },
+            { label: "Privacy",  href: "/privacy"   },
+            { label: "Terms",    href: "/terms"     },
           ].map(({ label, href }) => (
             <a
               key={label}
@@ -78,8 +80,16 @@ export default function Footer() {
         <span className="label" style={{ color: "var(--text3)" }}>
           © 2026 Garvis
         </span>
-        <span className="label" style={{ color: "var(--text3)" }}>
-          Built with Gemini, Deepgram &amp; Cartesia
+        <span style={{ display: "flex", gap: "1.25rem" }}>
+          <a href="/privacy" className="label" style={{ color: "var(--text3)", textDecoration: "none" }}>
+            Privacy Policy
+          </a>
+          <a href="/terms" className="label" style={{ color: "var(--text3)", textDecoration: "none" }}>
+            Terms of Service
+          </a>
+          <span className="label" style={{ color: "var(--text3)" }}>
+            Built with Gemini, Deepgram &amp; Cartesia
+          </span>
         </span>
       </div>
     </footer>

@@ -406,6 +406,42 @@ export default function LoginPage() {
             Continue as guest →
           </button>
         </p>
+
+        {/* Legal links */}
+        <p style={{ marginTop: "2rem", textAlign: "center", display: "flex", justifyContent: "center", gap: "1rem" }}>
+          <a
+            href="/privacy"
+            style={{
+              fontFamily: "'Space Mono', monospace",
+              fontSize: "0.55rem",
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              color: "var(--text3)",
+              textDecoration: "none",
+              transition: "color 0.15s",
+            }}
+            onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text2)")}
+            onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text3)")}
+          >
+            Privacy Policy
+          </a>
+          <a
+            href="/terms"
+            style={{
+              fontFamily: "'Space Mono', monospace",
+              fontSize: "0.55rem",
+              letterSpacing: "0.1em",
+              textTransform: "uppercase",
+              color: "var(--text3)",
+              textDecoration: "none",
+              transition: "color 0.15s",
+            }}
+            onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text2)")}
+            onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text3)")}
+          >
+            Terms of Service
+          </a>
+        </p>
       </div>
     </div>
   );

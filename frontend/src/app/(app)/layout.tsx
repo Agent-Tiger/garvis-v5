@@ -94,6 +94,39 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Page content */}
       <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
+
+      {/* Mini footer */}
+      <footer
+        style={{
+          flexShrink: 0,
+          borderTop: "1px solid var(--border)",
+          padding: "0.5rem 1.75rem",
+          display: "flex",
+          alignItems: "center",
+          gap: "1.25rem",
+          background: "var(--bg)",
+        }}
+      >
+        <span style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.55rem", letterSpacing: "0.08em", color: "var(--text3)" }}>
+          © 2026 Garvis
+        </span>
+        <Link
+          href="/privacy"
+          style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.55rem", letterSpacing: "0.08em", color: "var(--text3)", textDecoration: "none" }}
+          onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text2)")}
+          onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text3)")}
+        >
+          PRIVACY POLICY
+        </Link>
+        <Link
+          href="/terms"
+          style={{ fontFamily: "'Space Mono', monospace", fontSize: "0.55rem", letterSpacing: "0.08em", color: "var(--text3)", textDecoration: "none" }}
+          onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text2)")}
+          onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--text3)")}
+        >
+          TERMS OF SERVICE
+        </Link>
+      </footer>
     </div>
   );
 }
