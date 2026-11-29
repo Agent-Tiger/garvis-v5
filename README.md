@@ -1,5 +1,7 @@
 # Garvis
 
+**[Open the live site](https://garvis-v5-4tu4-agent-tigers-projects.vercel.app)**
+
 A voice-first AI learning companion. You speak, and Garvis answers out loud, briefly and without filler.
 
 ## How a request flows
